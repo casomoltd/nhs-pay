@@ -244,3 +244,32 @@ Parent: <https://drive.google.com/drive/folders/1v2zSXRlAbXs2owgw70VTkVwPAlKik1v
 | <a id="sa-38"></a>`SA-38` | NHSBSA 2015 Members' Guide V13 | 2024-05-01 | 2026-08-20 | [`1wp3F-7zrDPxbtqjWz_cU13XYkegt382M`](https://drive.google.com/file/d/1wp3F-7zrDPxbtqjWz_cU13XYkegt382M/view) | <https://www.nhsbsa.nhs.uk/sites/default/files/2024-05/2015%20Members%20Guide%20%28V13%29%2005.2024.pdf> |
 | <a id="sa-71"></a>`SA-71` | NHSBSA KA-04372 — what is salary sacrifice? | 2026-11-23 | 2026-11-23 | [`1mbUdG748TAB4ECx0rr485NFIvXDWIntm`](https://drive.google.com/file/d/1mbUdG748TAB4ECx0rr485NFIvXDWIntm/view) | <https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-04372/en-us> |
 | <a id="sa-73"></a>`SA-73` | NHSBSA, Total Reckonable Pay factsheet, 2008 Section, V4 | 2017-04-01 | 2026-11-23 | [`1mayJc54PBaAO5KPgKxWE4yY9t471CXjU`](https://drive.google.com/file/d/1mayJc54PBaAO5KPgKxWE4yY9t471CXjU/view) | <https://www.nhsbsa.nhs.uk/sites/default/files/2017-04/Total%20Reckonable%20Pay%20factsheet%20%E2%80%93%202008%20Section%20%2804.2017%29%20V4.pdf> |
+| <a id="sa-119"></a>`SA-119` | NHSBSA KA-04362 — which payments are pensionable? | 2026-11-08 | 2026-11-08 | [`1cSPIuF9DEG0xRoGSZTUgMOheW6zfXIxe`](https://drive.google.com/file/d/1cSPIuF9DEG0xRoGSZTUgMOheW6zfXIxe/view) | <https://faq.nhsbsa.nhs.uk/knowledgebase/article/KA-04362/en-us> |
+| <a id="sa-120"></a>`SA-120` | NHSBSA, "NHS Pension Scheme member contribution changes: October 2022 requirements" v6.1 (payroll provider requirements) | 2023-11-02 | 2026-11-08 | [`1weE85Rt0QlX9IcPrEAcDjgp8h9hnjdSt`](https://drive.google.com/file/d/1weE85Rt0QlX9IcPrEAcDjgp8h9hnjdSt/view) | <https://www.nhsbsa.nhs.uk/sites/default/files/2023-11/MemberContributionChanges_PayrollProviderRequirements_v6.1_FINAL_112023.pdf> |
+| <a id="sa-121"></a>`SA-121` | NHSBSA, "Pensionable pay" factsheet V5 | 2024-07-18 | 2026-11-08 | [`13VZSYlH4Kl9DuHnnAuJ6rz_s0dS7GNcY`](https://drive.google.com/file/d/13VZSYlH4Kl9DuHnnAuJ6rz_s0dS7GNcY/view) | <https://www.nhsbsa.nhs.uk/sites/default/files/2024-07/Pensionable%20pay%20factsheet-20240718-%28V5%29.docx> |
+| <a id="sa-122"></a>`SA-122` | SPPA, "Pensionable Allowances and Pay Enhancements" (NHS; accordions expanded for capture) | 2026-11-08 | 2026-11-08 | [`1QMLvy4ROkkNWYkA9kJQb9YfX9Xyn2DuA`](https://drive.google.com/file/d/1QMLvy4ROkkNWYkA9kJQb9YfX9Xyn2DuA/view) | <https://pensions.gov.scot/nhs/employers/pensionable-allowances-and-pay-enhancements> |
+| <a id="sa-123"></a>`SA-123` | HSC Pension Service, Employer Technical Update HSC (P) 04-17/18 (Quarter 4 2017-18) | 2018-03 | 2026-11-08 | [`15izopx5xMnhKQ62TPyAF-pVnC95idnUJ`](https://drive.google.com/file/d/15izopx5xMnhKQ62TPyAF-pVnC95idnUJ/view) | <https://hscpensions.hscni.net/wp-content/uploads/2024/07/Employer-Technical-Update-Quarter-4-2017-2018.pdf> |
+| <a id="sa-124"></a>`SA-124` | SI 2015/94 reg 27 — pensionable earnings | 2026-11-08 | 2026-11-08 | [`1DX-RqaVhNqUzsKZR55dBbz3XM5SLAZ7M`](https://drive.google.com/file/d/1DX-RqaVhNqUzsKZR55dBbz3XM5SLAZ7M/view) | <https://www.legislation.gov.uk/uksi/2015/94/regulation/27> |
+| <a id="sa-125"></a>`SA-125` | SI 2015/94 Sch 15 — definitions (including "overtime" as substituted by SI 2025/316) | 2026-11-08 | 2026-11-08 | [`14byo_JjKgx0bbSfxfaQQrSmvkBecaGbH`](https://drive.google.com/file/d/14byo_JjKgx0bbSfxfaQQrSmvkBecaGbH/view) | <https://www.legislation.gov.uk/uksi/2015/94/schedule/15> |
+
+## terms-of-service
+
+Parent: <https://drive.google.com/drive/folders/1J_AT1q4nzcECKqNkh9CLcOvS99k5kjmm>
+
+Medical and dental contract documents that sit beside the terms and conditions held in `scheme-guides`: Wales's 2004 consultant Amendment and Scotland's 2022 circulars introducing the SAS contracts.
+
+| Id | Document | As at | Retrieved | Drive id | Authoritative URL |
+| -- | -------- | ----- | --------- | -------- | ----------------- |
+| <a id="sa-126"></a>`SA-126` | Wales, Amendment to the National Consultant Contract in Wales (Welsh Assembly Government, ISBN 0 7504 3457 0; the publisher's copy is hosted by the BMA) | 2004-07 | 2026-11-08 | [`1gVConTpXURL13zOzpwKrrJF4e6KMuGXn`](https://drive.google.com/file/d/1gVConTpXURL13zOzpwKrrJF4e6KMuGXn/view) | <https://www.bma.org.uk/media/cbippmkw/bma-amendment-to-the-national-consultant-contract-in-wales.pdf> |
+| <a id="sa-127"></a>`SA-127` | Scotland, PCS(DD)2022/2 — new contract for the Specialty Doctor grade | 2022-12-01 | 2026-11-08 | [`1Nk39CxB1Ln8Ky1sFIzvIrCgSAU-0rY5l`](https://drive.google.com/file/d/1Nk39CxB1Ln8Ky1sFIzvIrCgSAU-0rY5l/view) | <https://www.sehd.scot.nhs.uk/pcs/PCS2022%28DD%2902.pdf> |
+| <a id="sa-128"></a>`SA-128` | Scotland, PCS(DD)2022/3 — new contract for the Specialist Doctor grade | 2022-12-01 | 2026-11-08 | [`1BM_Ps825yRLbGdA5ZAJKtCqXXWnrm3Ue`](https://drive.google.com/file/d/1BM_Ps825yRLbGdA5ZAJKtCqXXWnrm3Ue/view) | <https://www.sehd.scot.nhs.uk/pcs/PCS2022%28DD%2903.pdf> |
+
+## illustrative-examples
+
+Parent: <https://drive.google.com/drive/folders/1ux14kJSdBdThfiOZB5gBrgXiJDcg_Vqg>
+
+A worked example published by a third party. Evidence for what a document's lines are called and how one line is computed from its rate and hours, never for a total or a rate.
+
+| Id | Document | As at | Retrieved | Drive id | Authoritative URL |
+| -- | -------- | ----- | --------- | -------- | ----------------- |
+| <a id="sa-129"></a>`SA-129` | A dummy ESR payslip (tax period 2, May 2022), a frame of a public video explaining an NHS payslip | 2022-05-31 | 2026-11-08 | [`1JtB2JlX3zGd5XlK_WMK2qlxpNJpZ-FHy`](https://drive.google.com/file/d/1JtB2JlX3zGd5XlK_WMK2qlxpNJpZ-FHy/view) | <https://www.youtube.com/watch?v=92I5jOt2pWk> |

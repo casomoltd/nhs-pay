@@ -6,6 +6,10 @@
  * An hourly rate is an annual salary over these hours, so a Scottish rate
  * read at the rest of the UK's week comes out low by the difference.
  *
+ * A contract family's week is also read in the unit its contract counts
+ * it in (`standardWeek`), so a reader can enter the hours, programmed
+ * activities or sessions on their contract and see their FTE (`fteOf`).
+ *
  * The AfC week's sources, by figure:
  * - 37.5 hours, England, Wales and Northern Ireland: "NHS Terms and
  *   Conditions of Service Handbook, amendment 62" (#sa-41). The section
@@ -24,12 +28,38 @@
 import {NATION_KEYS} from '@casomoltd/paye-calc';
 import type {Nation, PayYear} from '@casomoltd/paye-calc';
 import {schemeYearOfPayYear} from './pay-year.js';
-import {contractOfGrade} from './medical-dental-contracts.js';
-import type {MedicalDentalGradeId} from './medical-dental-contracts.js';
-import {CONTRACT_WEEKS} from './published/contract-weeks.js';
-import type {ContractWeeks} from './published/contract-weeks.js';
+import {
+  contractOfGrade, MEDICAL_DENTAL_CONTRACTS,
+} from './medical-dental-contracts.js';
+import type {
+  MedicalDentalContractId, MedicalDentalGradeId,
+} from './medical-dental-contracts.js';
+import {CONTRACT_WEEKS, WEEK_UNITS} from './published/contract-weeks.js';
+import type {ContractWeek, ContractWeeks} from './published/contract-weeks.js';
 import {schemeYearEndFor} from './pension/scheme-year.js';
 import type {SchemeYearEnd} from './pension/scheme-year.js';
+
+/** A working week in the unit the contract counts it in: what a reader's
+ *  job plan, rota or contract states. */
+export type ContractedWeek = Pick<ContractWeek, 'unit' | 'count'>;
+
+/** A scheme year and the contract weeks held for it, if any. */
+interface ContractYear {
+  readonly end: SchemeYearEnd;
+  readonly weeks: ContractWeeks | undefined;
+}
+
+/** The contract a post is on, which decides how its week is counted:
+ *  Agenda for Change, or one of the national medical and dental
+ *  contracts. Prefixed as the medical contracts are, so it never reads as
+ *  a role's kind. */
+export const CONTRACT_FAMILIES = {
+  afc: 'contract-afc',
+  ...MEDICAL_DENTAL_CONTRACTS,
+} as const;
+
+export type ContractFamily =
+  (typeof CONTRACT_FAMILIES)[keyof typeof CONTRACT_FAMILIES];
 
 /** The handbook's week, everywhere but Scotland (#sa-41). */
 const HANDBOOK_WEEK = 37.5;
@@ -41,12 +71,6 @@ const AFC_WEEK: Readonly<Partial<Record<number, Readonly<Record<Nation, number>>
   2026: withHandbookWeek({scotland: 37}), // 2025-26
   2027: withHandbookWeek({scotland: 36}), // 2026-27
 };
-
-/** A scheme year and the contract weeks held for it, if any. */
-interface ContractYear {
-  readonly end: SchemeYearEnd;
-  readonly weeks: ContractWeeks | undefined;
-}
 
 // A year of weeks as payroll counts it: 365 days over 7.
 const DAYS_PER_YEAR = 365;
@@ -88,13 +112,7 @@ export function contractWeekInForce(
   nation: Nation,
   grade: MedicalDentalGradeId,
 ): number {
-  const contract = contractOfGrade(grade);
-  const {end, weeks} = contractWeeksOn(on);
-  if (weeks === undefined) {
-    throw new RangeError(
-      `No sourced ${contract} contract week for the year to 31 March ${end}`);
-  }
-  return weeks[contract][nation];
+  return contractWeekOn(on, nation, contractOfGrade(grade)).hours;
 }
 
 /**
@@ -113,7 +131,9 @@ export function longestContractWeekInForce(on: Date): number {
       `No sourced contract week for the year to 31 March ${end}`);
   }
   return Math.max(
-    ...Object.values(weeks).flatMap((byNation) => Object.values(byNation)),
+    ...Object.values(weeks).flatMap(
+      (byNation) => Object.values(byNation).map((week) => week.hours),
+    ),
   );
 }
 
@@ -147,6 +167,70 @@ export function annualiseHourly(
   weeklyHours: number,
 ): number {
   return Math.round(hourly * hoursPerYear(weeklyHours));
+}
+
+/**
+ * A contract family's full-time week in a nation, in force on a date, in
+ * the unit the contract counts it in. Keyed by date, as the weeks it reads
+ * are, since a week changes on 1 April. Throws `RangeError` for a year no
+ * source sets.
+ */
+export function standardWeek(
+  on: Date,
+  nation: Nation,
+  family: ContractFamily,
+): ContractedWeek {
+  if (family === CONTRACT_FAMILIES.afc) {
+    return {unit: WEEK_UNITS.hours, count: afcWeekInForce(on, nation)};
+  }
+  const {unit, count} = contractWeekOn(on, nation, family);
+  return {unit, count};
+}
+
+/**
+ * FTE for a contracted week: the week over the family's standard week,
+ * capped at 1. A resident doctor's rota above full-time is additional
+ * hours, not a larger post. A week in a unit the contract doesn't count in
+ * (hours for a consultant in England, say) is refused: converting it would
+ * need a programmed activity's length, which varies with the time of day
+ * it's worked.
+ */
+export function fteOf(
+  week: ContractedWeek,
+  on: Date,
+  nation: Nation,
+  family: ContractFamily,
+): number {
+  const standard = standardWeek(on, nation, family);
+  if (week.unit !== standard.unit) {
+    throw new RangeError(
+      `A ${family} week in ${nation} is counted in ${standard.unit},`
+        + ` not ${week.unit}`,
+    );
+  }
+  if (Number.isNaN(week.count) || week.count <= 0) {
+    throw new RangeError(
+      `A contracted week must be positive, got ${week.count}`);
+  }
+  return Math.min(1, week.count / standard.count);
+}
+
+/**
+ * A national contract's full-time week in force on a date, as the contract
+ * counts it and in hours: `standardWeek` reads the count, the rest of this
+ * module the hours. Throws `RangeError` for a year no source sets.
+ */
+function contractWeekOn(
+  on: Date,
+  nation: Nation,
+  contract: MedicalDentalContractId,
+): ContractWeek {
+  const {end, weeks} = contractWeeksOn(on);
+  if (weeks === undefined) {
+    throw new RangeError(
+      `No sourced ${contract} contract week for the year to 31 March ${end}`);
+  }
+  return weeks[contract][nation];
 }
 
 /** The scheme year `on` falls in, and every contract's week over it:

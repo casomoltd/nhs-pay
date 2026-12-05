@@ -40,7 +40,7 @@
 import type {Nation, PayYear} from '@casomoltd/paye-calc';
 import {payYear} from '@casomoltd/paye-calc';
 import type {IsoDate, IsoMonth} from './iso-date.js';
-import {isoDate, isoMonth} from './iso-date.js';
+import {isoDate, isoMonth, monthOf} from './iso-date.js';
 import {NATION_KEYS, YEAR_LABELS} from '@casomoltd/paye-calc';
 import {AwardUnavailable} from './errors.js';
 import {DocumentSource} from './document-source.js';
@@ -63,6 +63,7 @@ import {MEDICAL_GRADES, MEDICAL_GRADE_IDS} from './medical-grades.js';
 import type {MedicalGradeId} from './medical-grades.js';
 import {DENTAL_GRADES, DENTAL_GRADE_IDS} from './dental-grades.js';
 import type {DentalGradeId} from './dental-grades.js';
+import {monthsBetween} from './dates.js';
 
 /**
  * Every identifier that names a pay scale, across both frameworks —
@@ -651,4 +652,21 @@ export function anyNationSettled(
   year: PayYear,
 ): boolean {
   return AWARDS.some((a) => a.family === family && a.year === year);
+}
+
+/**
+ * Whole months of back pay the first payslip on a late award carries: an
+ * award effective in April and expected in pay in September carries five
+ * (April to August). Undefined where the announcement named no month to
+ * land in, because the count has no end without one. Throws where the
+ * landing month is before the award took effect, which no count fits.
+ *
+ * Counted in months, not days: it says roughly how large one payslip will
+ * be, and a day count would claim a precision neither date has.
+ */
+export function backdatedMonths(award: PayAward): number | undefined {
+  if (!award.expectedInPay) {
+    return undefined;
+  }
+  return monthsBetween(monthOf(award.effectiveFrom), award.expectedInPay);
 }

@@ -18,7 +18,7 @@ Two, and the split is load-bearing. [`docs/how-it-works.md`](docs/how-it-works.m
 
 - `src/scales.ts` -- AfC pay scales by pay year for every nation, the lookups over them, and the rule for how far a pay round may sit from a tax year; the caller supplies the tax year
 - `src/published/` -- published figures that are not a pay circular's ladder (England's AfC web table, the HCAS handbook annex, the Welsh living-wage letter, each doctor's and salaried dentist's contract week), exempt from `no-magic-numbers`
-- `src/pay-year.ts` -- a pay year's place on the scheme calendar, for every staff group (`schemeYearOfPayYear`); `scales.ts` builds `afcPayYearFor` on it
+- `src/pay-year.ts` -- a pay year's place on the scheme calendar, for every staff group (`schemeYearOfPayYear`, `payYearStartDate`), and whether a document issued on a date left arrears (`paidInArrears`); `scales.ts` builds `afcPayYearFor` on it
 - `src/pension.ts` -- NHS pension member tiers + the `PensionTiers` lookup VO + employer contribution rates
 - `src/pension-projection.ts` -- the deprecated flat-pay 2015 Section projection (`projectPension`): seed, the ledger walk and the pairing of its two runs. Factors are read through `factor-basis.ts`, the curve is `src/pension/curve.ts`, and commutation and the accrual arithmetic live elsewhere
 - `src/member/` -- a member's benefits across every section they hold, through `index.ts`, its one public door. `benefits.ts` builds them (`memberBenefits`): per set of retirement choices it refuses a drawing below the member's minimum pension age, sums each section's award and takes cash across the total. Its parts are internal: `types.ts` the vocabulary and answer shapes, `service.ts` the service periods derived and checked (the remedy window included), `valuation.ts` each section's award, and the member's derived state (`Built`, with its pay and cash series as one `CashRun`, built by `cashRunOn`), `input-period.ts` a tax year's pension input per arrangement
@@ -43,9 +43,10 @@ Two, and the split is load-bearing. [`docs/how-it-works.md`](docs/how-it-works.m
 - `src/hcas-zone.ts` -- the HCAS zone ids and the zone types, importing nothing, so every module that names a zone can without a cycle
 - `src/hcas.ts` -- England's zones by pay year (`englandHcasZones`), the supplement, and `grossSalary`, which reads the zones for a region's year
 - `src/hcas-pcts.ts` -- PCT-to-HCAS-zone reference data
-- `src/take-home.ts` -- pre-configured TakeHomePay for NHS
-- `src/format.ts` -- GBP/percentage formatting helpers
-- `src/post.ts` -- immutable `Post` domain object (a salaried NHS post; derives take-home/pension/tax), built from a salary and a `PostIdentity` (nation, pay year, tax year)
+- `src/take-home.ts` -- `nhsTakeHome`: paye-calc's `TakeHomePay` set up for the NHS pension, taking an `NhsPay` (taxable pay, pensionable pay, member rate) and returning the read-only `NhsTakeHomePay`
+- `src/year-label.ts` -- a pay or tax year's label as the library names it (`yearLabel`); money and percentage spellings are the consumer's
+- `src/post.ts` -- immutable `Post` domain object (a salaried NHS post; derives take-home/pension/tax, its pay elements included through `elementLines`), built from a salary and a `PostIdentity` (nation, pay year, tax year)
+- `src/pay-elements.ts` -- pay above the scale salary (`PayElement`): each kind's price for a post and its pensionability per scheme, cited, as one `PayElementLine` per element
 - `src/role.ts` -- `Role` union stamped onto a `Post` (`AfcRole` / `MedicalRole` / `DentalRole`)
 - `src/resolver.ts` -- `afcResolver` + `medicalResolver` / `dentalResolver`: build a `Post` from a scale point
 - `src/circulars/*.ts` -- verbatim 1:1 transcription of each pay circular, medical/dental AND Agenda for Change (one file per PDF); `afc-shapes.ts` holds the table shapes the AfC publishers share
@@ -62,10 +63,10 @@ Two, and the split is load-bearing. [`docs/how-it-works.md`](docs/how-it-works.m
 - `src/sources.ts` -- every published document the library cites, one record each, across its five kinds (award instruments, scale circulars, allowance letters, scheme statements, legislation)
 - `src/iso-date.ts` -- the `IsoDate` and `IsoMonth` brands, their only mints, and the conversions to and from `Date`, read by parts in the reader's own frame
 - `src/pension/money.ts` -- `ProjectionMoney`, the `{nominal, real, asAt}` pair every reported figure travels as. Beside `prices.ts`, which argues the same real-versus-nominal doctrine, and outside the projection so commutation can take one without depending on the projection
-- `src/working-week.ts` -- the AfC full-time week by nation and scheme year, by pay round (`afcWeeklyHours`) or by date (`afcWeekInForce`), throwing for a year no source sets; a doctor's or salaried dentist's contract week by grade, nation and date (`contractWeekInForce`), and the longest week any contract sets on a date (`longestContractWeekInForce`), both read from `published/contract-weeks.ts`; and the hours-in-a-year divisor
+- `src/working-week.ts` -- the AfC full-time week by nation and scheme year, by pay round (`afcWeeklyHours`) or by date (`afcWeekInForce`), throwing for a year no source sets; a doctor's or salaried dentist's contract week by grade, nation and date (`contractWeekInForce`), and the longest week any contract sets on a date (`longestContractWeekInForce`), both read from `published/contract-weeks.ts`; a contract family's week in the unit its contract counts it in (`standardWeek`) and the FTE of a contracted week (`fteOf`); and the hours-in-a-year divisor
 - `src/medical-dental-contracts.ts` -- the national contracts a doctor's or salaried dentist's week is read from, and the one each grade is employed on (`contractOfGrade`)
 - `src/allowances.ts` -- AfC cash allowances paid per session (Scotland's on-call availability allowance; Wales's sleeping-in and two on-call rates), transcribed as cited constants: the publisher rounds the uplifted figure, so deriving it from the award lands a penny out
-- `src/errors.ts` -- fail-loud errors a caller catches by type: absent pay data (`ScaleUnavailable` and siblings), a member with no pay to build from (`PayPathUnavailable`), service not modelled (`BenefitNotModelled`, keyed by `NOT_MODELLED`), and a read before a member's statement (`BeforeStatement`, its boundary `isBeforeStatement`)
+- `src/errors.ts` -- fail-loud errors a caller catches by type: absent pay data (`ScaleUnavailable` and siblings), a member with no pay to build from (`PayPathUnavailable`), service not modelled (`BenefitNotModelled`, keyed by `NOT_MODELLED`), a rule the library hasn't read (`RuleUnsourced`), and a read before a member's statement (`BeforeStatement`, its boundary `isBeforeStatement`)
 
 ### The three-layer data model
 

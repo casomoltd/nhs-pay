@@ -23,7 +23,6 @@ export {
 } from './scales.js';
 export type {AfcBandMeta, AfcPayYearLookup} from './scales.js';
 export type {PayLadder, ScalePoint} from './scale-point.js';
-export {schemeYearOfPayYear} from './pay-year.js';
 
 // ── Pension ──────────────────────────────────────
 export {
@@ -47,6 +46,12 @@ export type {SalaryRange} from './values.js';
 // ── Post & resolvers ─────────────────────────────
 export {Post, NO_ADJUSTMENTS} from './post.js';
 export type {PostIdentity, PostAdjustments} from './post.js';
+
+// ── Pay elements ─────────────────────────────────
+export {PAY_ELEMENT_KINDS, RRP_BASES, RRP_TERMS} from './pay-elements.js';
+export type {
+  PayElement, PayElementKind, PayElementLine, RrpBasis, RrpTerm,
+} from './pay-elements.js';
 export type {
   AfcRole,
   DentalRole,
@@ -113,6 +118,7 @@ export {
   PayPathUnavailable,
   PensionTiersUnavailable,
   RetirementFactorOutOfRange,
+  RuleUnsourced,
   ScaleUnavailable,
   STATEMENT_READS,
 } from './errors.js';
@@ -172,6 +178,7 @@ export {
   anyNationSettled,
   awardFamilyFor,
   awardsFor,
+  backdatedMonths,
   changesFor,
 } from './award.js';
 export type {
@@ -187,6 +194,12 @@ export type {
 // the published scales rather than stored anywhere.
 export {payRound} from './pay-round.js';
 export type {PayRound, RoundStatus} from './pay-round.js';
+
+// ── Pay years ────────────────────────────────────
+// Its scheme year, its first day, and whether a late document left arrears.
+export {
+  paidInArrears, payYearStartDate, schemeYearOfPayYear,
+} from './pay-year.js';
 
 // ── AfC allowances ───────────────────────────────
 export {
@@ -224,6 +237,8 @@ export {
   ACCRUALS,
   memberBenefits,
   PAST_YEARS,
+  ALLOWANCE_STATUS,
+  firstYearOver,
   PERIOD_KINDS,
   REMEDY,
   REMEDY_BASES,
@@ -233,6 +248,10 @@ export {
 export {PAY_MEASURES} from './sections/final-salary.js';
 export type {PayMeasure} from './sections/final-salary.js';
 export type {
+  AllowanceInput,
+  AllowanceReading,
+  AllowanceStatus,
+  AllowanceYear,
   Assumptions,
   Award,
   DeclaredPeriod,
@@ -414,28 +433,23 @@ export {nhsTakeHome} from './take-home.js';
 
 // ── Working week ──────────────────────────────
 export {
-  afcWeekInForce, afcWeeklyHours, annualiseHourly, contractWeekInForce,
-  hoursPerYear, longestContractWeekInForce,
+  afcWeekInForce, afcWeeklyHours, annualiseHourly, CONTRACT_FAMILIES,
+  contractWeekInForce, fteOf, hoursPerYear, longestContractWeekInForce,
+  standardWeek,
 } from './working-week.js';
+export type {ContractFamily, ContractedWeek} from './working-week.js';
+export {WEEK_UNITS} from './published/contract-weeks.js';
+export type {WeekUnit} from './published/contract-weeks.js';
 export {
   contractOfGrade, MEDICAL_DENTAL_CONTRACTS, MEDICAL_DENTAL_GRADE_IDS,
 } from './medical-dental-contracts.js';
 export type {
   MedicalDentalContractId, MedicalDentalGradeId,
 } from './medical-dental-contracts.js';
-export type {NhsTakeHomeOptions} from './take-home.js';
+export type {NhsPay, NhsTakeHomeOptions, NhsTakeHomePay} from './take-home.js';
 
-// ── Format ───────────────────────────────────────
-export {
-  fmtMoney,
-  fmtPct,
-  fmtSalary,
-  formatGBP,
-  formatGBPPrecise,
-  formatPct,
-  formatPctPrecise,
-  yearLabel,
-} from './format.js';
+// ── Year labels ──────────────────────────────────
+export {yearLabel} from './year-label.js';
 
 // ── Re-exports from paye-calc ────────────────────
 // Types that appear in our public API so consumers

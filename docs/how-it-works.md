@@ -298,6 +298,12 @@ This is our reading, and one point under it is open. No source read here says wh
 
 **In cash at `assumedCpi`**, on the member's own reading of the past years (`Assumptions.pastYears`), whatever CPI the member was built at, so a today's-money valuation can still ask for a year's cash. The period's `cpi` is the September CPI before the year from that series: the Order's figure where the series reads published ones.
 
+### The annual allowance, an estimate
+
+[`firstYearOver`](api.md#member-benefits-memberbenefitsts) reads a member's pension input tax year by tax year, from the year today falls in to the year they leave in, and reports the first that runs over the standard Annual Allowance on any McCloud option compared. Each year's input is the defined benefit input of that year's arrangements, from [A year's pension input](#a-years-pension-input), plus the money purchase contributions the caller states. Only an input over the allowance is charged, so one at the allowance itself is clear. The leaving year is read as a leaver's part year, closing on the leaving date, and the first year is skipped where it opens before the member's statement, because a statement gives no balance before its 31 March.
+
+**It's an estimate: carry forward, the taper, the charge and Scheme Pays are out of scope**, and every year is read in today's money at no future inflation, against the standard allowance of the tax year today falls in, which paye-calc holds. The allowance is a fixed sum of cash (Finance Act 2004 s.228), so its real value falls as prices rise, and in later years the real limit is lower than the one read here. The same assumption reads a 2015 Section leaving year low: with no inflation the leaver's part-year revaluation is the revaluation bonus alone, so a member over only in the year they leave can pass.
+
 ### Minimum pension age
 
 `memberMinimumPensionAge(history, drawing)` is the earliest age a member can choose to draw, other than through ill health, and `mayDrawOn(history, drawing)` whether they may draw on a day: on or after the birthday at which they reach it. Both take a `JoiningHistory`, the member's birth and first joining dates. A member who first joined after 3 November 2021 takes the minimum the law sets on the drawing date: 55 until 5 April 2028, then 57. Anyone earlier keeps a protected pension age of 55. `MemberBenefits.minimumPensionAgeOn(drawing)` and `MemberBenefits.mayDrawOn(drawing)` answer both for the member, and `at()` refuses a drawing `mayDrawOn` refuses.
@@ -309,6 +315,30 @@ This is our reading, and one point under it is open. No source read here says wh
 **The scheme's statements.** Whether a member has that right is a question of the scheme's own rules, and the 2015 Scheme's rules name the statutory minimum age rather than a fixed 55. Two statements answer it. DHSC's response to petition 779519 ([SA-59](source-archive.md#sa-59)) is for the NHS Pension Scheme, which covers England and Wales: the rise reaches "members who joined the scheme after 3 November 2021". SPPA's NHS Circular 2025/09 ([SA-61](source-archive.md#sa-61)) is Scotland's: members of the 1995 Section, 2008 Section or 2015 Scheme immediately before 4 November 2021, active, pensioner, deferred or pension credit, keep 55, "or their PPA from 2010" (para 7), and keep it if they opt out and rejoin (Annex A Q9). Northern Ireland is read the same way. `Member` has no nation, so the one rule is applied to every member.
 
 **What it leaves out.** Some members can draw their 1995 Section pension before 55. DHSC puts the minimum for the 1995 and 2008 Sections "between 50 and 55", depending on when the member joined ([SA-59](source-archive.md#sa-59)), and SPPA's "PPA from 2010" above is the same protection. The library doesn't value that earlier drawing. It draws all of a member's sections on the same date, and every member it values also has 2015 Scheme service, which can't be drawn before 55. Valuing a 1995 Section pension drawn on its own, earlier, is open work ([#17](https://github.com/casomoltd/nhs-pay/issues/17)). Breaks in service aren't read ([#16](https://github.com/casomoltd/nhs-pay/issues/16)); SPPA says a break doesn't lose the protection.
+
+### Pay above the scale salary
+
+**Only the pay elements a member's scheme counts are pensionable; every element is taxed.** `grossPay` is the pro-rated salary and every element; `pensionablePay` is the pro-rated salary and the elements its scheme counts, less any [salary sacrifice](#a-salary-sacrifice-comes-off-pensionable-pay). Tax and NI are assessed on gross less the sacrifice, and the contribution is taken on pensionable pay, which `nhsTakeHome` takes beside taxable pay in its `NhsPay` and passes to paye-calc as a fixed sum, rounded to the pound as paye-calc rounds a percentage contribution. With no elements, `grossPay` is the pro-rated salary alone, and `pensionablePay` is that less any sacrifice.
+
+A `Post`'s `adjustments.elements` are its pay above the scale salary, one `PayElement` per kind of payslip line: a recruitment and retention premium (a percentage of the pro-rated salary or a fixed sum, long-term or short-term), an on-call availability supplement (a percentage), a per-session allowance priced from its published rate for the post's pay year, and unsocial hours, additional hours and overtime as pounds a year (`pounds`). `post.elementLines` prices each one and says whether it counts, the one place either is worked out ([Pay elements](api.md#pay-elements-pay-elementsts)).
+
+**Which elements are pensionable** is each scheme's rule, read from its own source:
+
+- A long-term recruitment and retention premium is pensionable and a short-term one isn't, whether a percentage or a fixed sum: the UK-wide handbook's paragraphs 5.10 and 5.11 ([SA-41](source-archive.md#sa-41)), and SPPA's list for Scotland ([SA-122](source-archive.md#sa-122)).
+- An on-call availability supplement is pensionable where it pays for a rota commitment, the case it's entered for: [SA-119](source-archive.md#sa-119), [SA-122](source-archive.md#sa-122), [SA-123](source-archive.md#sa-123).
+- Unsocial hours are pensionable, except on hours above whole-time, which belong in overtime: [SA-120](source-archive.md#sa-120) paragraphs 2.1.9 to 2.1.11, [SA-122](source-archive.md#sa-122), and Northern Ireland's special duty payments ([SA-123](source-archive.md#sa-123)).
+- A part-timer's additional hours up to whole-time are pensionable, and overtime never is, even at plain time above whole-time: SI 2015/94 reg 27 and Sch 15 ([SA-124](source-archive.md#sa-124), [SA-125](source-archive.md#sa-125)), [SA-122](source-archive.md#sa-122), [SA-123](source-archive.md#sa-123).
+- Scotland's on-call availability allowance and Northern Ireland's sleep-in and on-call allowances are pensionable ([SA-122](source-archive.md#sa-122), [SA-123](source-archive.md#sa-123)), and so are Wales's on-call allowances, on the rota-commitment rule ([SA-119](source-archive.md#sa-119)).
+
+**Wales's sleeping-in allowance is unsourced**, so `post.elementLines` throws `RuleUnsourced` for it rather than answer from another nation's rule.
+
+### The contracted week
+
+[`standardWeek(on, nation, family)`](api.md#working-week-working-weekts) is a contract family's full-time week in force on a date, in the unit its contract counts: hours for Agenda for Change, resident doctors, salaried GPs and salaried dentists; programmed activities for consultants and SAS doctors; sessions for a Welsh consultant and Welsh SAS doctors. The figures, each with its source, are the table in [`src/published/contract-weeks.ts`](../src/published/contract-weeks.ts), and the AfC week is `afcWeekInForce`'s.
+
+`fteOf` divides a contracted week by it and stops at 1, because a resident doctor's hours above full-time are additional hours, not a larger post. A week in a unit the contract doesn't count in is refused, since a programmed activity's length varies with when it's worked.
+
+That table holds each week in its unit and in hours, and `contractWeekInForce` reads the same table, so the contracted week and the hourly divisor can't disagree. A year it doesn't hold throws `RangeError`.
 
 ## Assumptions
 
@@ -401,6 +431,10 @@ The code does not use it. A part-year join, a start clamped to April 2015, an Or
 It earns its keep as an independent oracle in [`tests/golden-abs.test.ts`](../tests/golden-abs.test.ts), and the ledger being linear in pay is what lets `estimateHistory` calibrate with one walk at a pay of 1. If pay grew at its own rate `g` the closed form would be `W0 (r^n - g^n) / (r - g)`; `projectPension` holds pay flat instead, which is [issue #11](https://github.com/casomoltd/nhs-pay/issues/11).
 
 That the model reproduces a real member's statement to the penny is checked in the same file, against a redacted Annual Benefit Statement and the [worked example](source-archive.md#sa-19) built by hand from it.
+
+### Checking a payslip
+
+**A dummy ESR payslip** ([SA-129](source-archive.md#sa-129)). It's illustrative: its basic pay, totals and net don't reconcile, so [`tests/fixtures/payslip-sa129.ts`](../tests/fixtures/payslip-sa129.ts) transcribes only its basic monthly hours, and [`tests/payslip-golden.test.ts`](../tests/payslip-golden.test.ts) holds them to the AfC full-time week ([`afcWeekInForce`](api.md#working-week-working-weekts)).
 
 ### Checking a member's benefits
 

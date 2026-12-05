@@ -288,7 +288,8 @@ describe('medicalResolver.fromScalePoint == direct chain', () => {
       pt.salary, getPensionTiers(tc.year, tc.nation),
     );
     const direct = nhsTakeHome(
-      pt.salary, rate / 100, tc.year, nationToTaxRegion(tc.nation),
+      {taxable: pt.salary, pensionable: pt.salary, pensionRate: rate / 100},
+      tc.year, nationToTaxRegion(tc.nation),
     );
 
     const post = medicalResolver.fromScalePoint({
@@ -340,7 +341,8 @@ describe('dentalResolver.fromScalePoint == direct chain', () => {
       pt.salary, getPensionTiers(tc.year, tc.nation),
     );
     const direct = nhsTakeHome(
-      pt.salary, rate / 100, tc.year, nationToTaxRegion(tc.nation),
+      {taxable: pt.salary, pensionable: pt.salary, pensionRate: rate / 100},
+      tc.year, nationToTaxRegion(tc.nation),
     );
     const post = dentalResolver.fromScalePoint({
       grade: tc.grade, pointLabel: tc.point, nation: tc.nation, payYear: tc.year,

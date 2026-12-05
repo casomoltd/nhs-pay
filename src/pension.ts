@@ -165,16 +165,18 @@ export function lookupPensionTier(
 // different rate — by nation. Each rate is a source-cited transcription
 // pinned in tests/fixtures/pension-tiers.csv.
 
-/** The three NHS pension schemes across the UK. */
-const PENSION_SCHEMES = {
+/** The three NHS pension schemes across the UK. Package-private:
+ *  `pay-elements.ts` reads each scheme's pensionability rules by it. */
+export const PENSION_SCHEMES = {
   nhsbsa: 'nhsbsa', // England & Wales
   sppa: 'sppa', // Scotland
   hsc: 'hsc', // Northern Ireland
 } as const;
-type PensionScheme =
+export type PensionScheme =
   (typeof PENSION_SCHEMES)[keyof typeof PENSION_SCHEMES];
 
-const NATION_TO_SCHEME: Record<Nation, PensionScheme> = {
+/** The scheme a nation's NHS staff belong to. */
+export const NATION_TO_SCHEME: Readonly<Record<Nation, PensionScheme>> = {
   [NATION_KEYS.england]: PENSION_SCHEMES.nhsbsa,
   [NATION_KEYS.wales]: PENSION_SCHEMES.nhsbsa,
   [NATION_KEYS.scotland]: PENSION_SCHEMES.sppa,

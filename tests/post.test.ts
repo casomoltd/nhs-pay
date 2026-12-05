@@ -102,7 +102,7 @@ describe('afcResolver.fromScalePoint equals the three steps', () => {
       gross, getPensionTiers(tc.year, nation),
     );
     const legacy = nhsTakeHome(
-      gross, rate / 100, tc.year,
+      {taxable: gross, pensionable: gross, pensionRate: rate / 100}, tc.year,
       nationToTaxRegion(nation),
     );
 
@@ -322,7 +322,10 @@ describe('Post adjustments', () => {
     gross: number,
     rate: number,
     opts = {},
-  ) => nhsTakeHome(gross, rate / 100, '2026-27', region, opts);
+  ) => nhsTakeHome(
+    {taxable: gross, pensionable: gross, pensionRate: rate / 100},
+    '2026-27', region, opts,
+  );
 
   it('a plain post carries NO_ADJUSTMENTS, unchanged', () => {
     expect(base.adjustments).toEqual(NO_ADJUSTMENTS);

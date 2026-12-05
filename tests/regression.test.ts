@@ -24,7 +24,9 @@ import {
   ZONE_TO_REGION,
   yearlyAccrual,
 } from '../src/index.js';
-import {taxYear as asTaxYear} from '@casomoltd/paye-calc';
+import {
+  payAt, PensionBasis, PensionPercent, taxYear as asTaxYear,
+} from '@casomoltd/paye-calc';
 import {parseCsv} from './helpers.js';
 
 // ─── NHS pension (employer basis) ────────────────
@@ -36,9 +38,9 @@ describe(
   () => {
     it.each(nhsCases)('$label', (tc) => {
       const rate = Number(tc.pensionPercent);
+      const gross = Number(tc.gross);
       const thp = nhsTakeHome(
-        Number(tc.gross),
-        rate / 100,
+        {taxable: gross, pensionable: gross, pensionRate: rate / 100},
         tc.taxYear as YearLabel,
         tc.region as TaxRegion,
       );
@@ -89,6 +91,37 @@ describe(
         );
       }
     });
+
+    // nhs-pay works the contribution as a fixed sum, copying paye-calc's
+    // percentage rounding; this pins the two together where they must
+    // agree, on a post whose pensionable pay is its taxable pay.
+    it.each(nhsCases)('$label: matches paye-calc\'s percentage route',
+      (tc) => {
+        const rate = Number(tc.pensionPercent);
+        const gross = Number(tc.gross);
+        const year = asTaxYear(tc.taxYear as YearLabel);
+        const region = tc.region as TaxRegion;
+        const thp = nhsTakeHome(
+          {taxable: gross, pensionable: gross, pensionRate: rate / 100},
+          year, region,
+        );
+        const percent = payAt(gross, {
+          config: getTaxYearConfig(year, region),
+          pension: {
+            basis: PensionBasis.Employer, contribution: PensionPercent(rate),
+          },
+          studentLoans: new Set(),
+          taxCode: null,
+        });
+        expect(thp.pensionDeduction).toBe(percent.pensionContribution);
+      });
+
+    it('refuses pensionable pay above taxable pay', () => {
+      expect(() => nhsTakeHome(
+        {taxable: 30_000, pensionable: 30_001, pensionRate: 0.098},
+        asTaxYear('2026-27'), nationToTaxRegion('england'),
+      )).toThrow(/more than taxable pay/);
+    });
   },
 );
 
@@ -108,7 +141,8 @@ const aaCases = parseCsv('aa-taper-vsm.csv');
 const accrualAllowance = (
   salary: number, pensionRate: number, taxYear: YearLabel,
 ) => nhsTakeHome(
-  salary, pensionRate, taxYear, nationToTaxRegion('england'),
+  {taxable: salary, pensionable: salary, pensionRate}, taxYear,
+  nationToTaxRegion('england'),
 ).annualAllowance(
   pensionRate > 0 ? {dbAnnualAccrual: yearlyAccrual(salary)} : {},
 );
@@ -274,8 +308,7 @@ describe(
       const taxRegion =
         nationToTaxRegion(nation);
       const thp = nhsTakeHome(
-        gross,
-        expectedRate / 100,
+        {taxable: gross, pensionable: gross, pensionRate: expectedRate / 100},
         taxYear,
         taxRegion,
       );

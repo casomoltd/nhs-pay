@@ -60,9 +60,11 @@ const tax = taxYear(year);
 const rate = pensionTierRate(salary, getPensionTiers(tax, 'england'));
 
 // The tax year and region are required: a default would silently tax a
-// Scottish member at rUK rates.
+// Scottish member at rUK rates. So are both pays: with no pay above the
+// scale salary, the taxable and the pensionable pay are the salary itself.
 const thp = nhsTakeHome(
-  salary, rate / 100, tax, nationToTaxRegion('england'),
+  {taxable: salary, pensionable: salary, pensionRate: rate / 100},
+  tax, nationToTaxRegion('england'),
 );
 console.log(thp.net);               // annual net
 console.log(thp.incomeTax);          // annual tax
@@ -86,14 +88,15 @@ const base = bands[0].salary.min;
 console.log(grossSalary(base, 'eng-il', AFC_CURRENT_YEAR)); // London-adjusted
 ```
 
-### Format salary for display
+### Name a pay or tax year
 
 ```ts
-import {fmtSalary, fmtPct} from '@casomoltd/nhs-pay';
+import {yearLabel} from '@casomoltd/nhs-pay';
 
-fmtSalary(31049); // '£31,049'
-fmtPct(8.3);      // '8.3%'
+yearLabel('2026-27'); // '2026/27', as the circulars print it
 ```
+
+It's the only formatting export ([Year labels](docs/api.md#year-labels-year-labelts)).
 
 ### Take-home for a doctor or dentist
 

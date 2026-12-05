@@ -39,8 +39,7 @@ import {monthToDate} from './iso-date.js';
 import {getMedicalScales} from './medical-scales.js';
 import {getDentalScales} from './dental-scales.js';
 import {afcScaleSource} from './scales.js';
-import {schemeYearOfPayYear} from './pay-year.js';
-import {schemeYearStartDate} from './pension/scheme-year.js';
+import {payYearStartDate} from './pay-year.js';
 
 /**
  * How far one nation's round has got, from nothing announced to money
@@ -135,7 +134,7 @@ export function payRound(
     return {status: 'forthcoming'};
   }
   invariant(
-    now >= roundStart(year),
+    now >= payYearStartDate(year),
     `payRound: ${nation}/${family} has nothing recorded for ${year} `
     + 'and that round has not begun, so there is no status to report '
     + '— answering would assert a nation is late for a round that has '
@@ -182,16 +181,6 @@ function monthHasCompleted(month: IsoMonth, now: Date): boolean {
     start.getFullYear(), start.getMonth() + 1, 1,
   );
   return now >= afterEnd;
-}
-
-/**
- * The first day of a pay round.
- *
- * 1 April, not 6 April: a pay round is not a tax year, and every
- * `effectiveFrom` in the award table says so.
- */
-function roundStart(year: PayYear): Date {
-  return schemeYearStartDate(schemeYearOfPayYear(year));
 }
 
 /**

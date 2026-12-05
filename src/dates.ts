@@ -145,6 +145,14 @@ export function monthAfterLastCounted(lastDay: Date): Date {
   );
 }
 
+/** Whole calendar months from `from` to `to`: April to September is five.
+ *  Refuses a `to` before `from`, which has no count. */
+export function monthsBetween(from: IsoMonth, to: IsoMonth): number {
+  const months = monthNumber(monthToDate(to)) - monthNumber(monthToDate(from));
+  invariant(months >= 0, `monthsBetween: ${to} is before ${from}`);
+  return months;
+}
+
 /** The month `months` before the one `date` falls in. */
 export function monthsBefore(date: Date, months: number): IsoMonth {
   return isoMonthOf(

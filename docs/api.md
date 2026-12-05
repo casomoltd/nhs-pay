@@ -47,6 +47,8 @@ The tax year is always the caller's: this library reads no clock, so every funct
 | Export                | Description                                  |
 | --------------------- | -------------------------------------------- |
 | `schemeYearOfPayYear` | The scheme year a pay year's round runs over |
+| `payYearStartDate`    | The day a pay year starts: 1 April of the year it opens in |
+| `paidInArrears`       | Whether a document issued on a date landed after its pay year began, so the year's first months are owed as arrears |
 
 ## Band 1 (`scales.ts`)
 
@@ -123,6 +125,7 @@ Five kinds of document live here and the difference is load-bearing: the instrum
 | `anyNationSettled` | Whether any nation settled a family's round that year |
 | `awardFamilyFor` | Which family's award covers a pay scale          |
 | `awardsFor`      | Awards touching a pay scale, newest year first  |
+| `backdatedMonths`| Whole months of back pay a late award's first payslip carries; undefined where no landing month was published |
 | `changesFor`     | Awards AND agreed-but-unstated changes, newest  |
 | `AWARD_FAMILIES` | The staff groups an award is announced for      |
 
@@ -209,10 +212,12 @@ A member's benefits across every section they hold — the 1995 or 2008 Section,
 |                      | lump sum, or 2015 additional pension           |
 | `factor2015`         | The 2015 Section factor for a benefit drawn on |
 |                      | a date, early or late                          |
+| `firstYearOver`      | The first tax year a member's input runs over the standard Annual Allowance of the tax year today falls in, on any option compared, or null (an estimate: [`how-it-works.md`](how-it-works.md#the-annual-allowance-an-estimate)) |
+| `ALLOWANCE_STATUS`   | A reading's status: over or clear |
 
 `pensionInputPeriod(taxYearEnd, {leaving, remedy}, assumedCpi)` gives one tax year's input as paye-calc's `PensionInputPeriod`. The year is paye-calc's `TaxYearEnd`, from its `taxYearEndFor(date)`, and the leaving and the `RemedyElection` are `RetirementChoices`' own, as `at()` takes them; how each arrangement is valued is in [`how-it-works.md`](how-it-works.md#a-years-pension-input).
 
-**Types:** `Member`, `StatementBalance` (a 2015 Section balance off an Annual Benefit Statement, at a scheme year's 31 March), `DeclaredPeriod`, `DeclaredPay`, `MemberPay`, `Sacrifice` (a salary sacrifice, dated by the month; [the rule](how-it-works.md#a-salary-sacrifice-comes-off-pensionable-pay)), `Assumptions`, `RetirementChoices`, `RemedyElection`, `CashChoice`, `MemberBenefits`, `PastYears`, `LegacyRules`, `Position`, `Section2015Walk`, `RulerLedgers`, `Award`, `Factored`, `Holdings`, `ServicePeriod`, `SectionId`, `LegacySectionId`, `FactorOutcome`, `Applies2015`, `PayMeasure`, `RemedyBasis`
+**Types:** `AllowanceInput`, `AllowanceReading`, `AllowanceStatus`, `AllowanceYear`, `Member`, `StatementBalance` (a 2015 Section balance off an Annual Benefit Statement, at a scheme year's 31 March), `DeclaredPeriod`, `DeclaredPay`, `MemberPay`, `Sacrifice` (a salary sacrifice, dated by the month; [the rule](how-it-works.md#a-salary-sacrifice-comes-off-pensionable-pay)), `Assumptions`, `RetirementChoices`, `RemedyElection`, `CashChoice`, `MemberBenefits`, `PastYears`, `LegacyRules`, `Position`, `Section2015Walk`, `RulerLedgers`, `Award`, `Factored`, `Holdings`, `ServicePeriod`, `SectionId`, `LegacySectionId`, `FactorOutcome`, `Applies2015`, `PayMeasure`, `RemedyBasis`
 
 An `Award` carries its pension and its automatic lump sum each as a `Factored`: the figure before its own factor (`beforeFactor`), after it (`after`), and the factor itself (`factor`, null on a lump sum the rules do not pay); the factors are in [`how-it-works.md`](how-it-works.md#a-members-benefits-across-sections). A `Position` carries the 2015 Section's own walk, a `Section2015Walk`, under `section2015`: `ledgers` (a `RulerLedgers`: the walk in cash and in today's money, the same objects as the award's own `ledgers`), `estimatedHistory` (the years before a statement) and `curve`; each type is in [*Pension ledger*](#pension-ledger-pension). `MemberBenefits.elections` lists the McCloud elections the member is compared on, each one `at()` accepts: both bases for a remedy member, `none` otherwise.
 
@@ -360,9 +365,11 @@ What the minimum age means and what it leaves out is in [`how-it-works.md`](how-
 
 | Export               | Description                                                     |
 | -------------------- | --------------------------------------------------------------- |
-| `nhsTakeHome`        | Pre-configured TakeHomePay for NHS                              |
+| `nhsTakeHome`        | An NHS post's take-home, as a read-only `NhsTakeHomePay`        |
 
-**Types:** `NhsTakeHomeOptions`
+**Types:** `NhsPay` (taxable pay, pensionable pay and the member rate), `NhsTakeHomeOptions` (student loans and a tax code, both optional), `NhsTakeHomePay` (paye-calc's `TakeHomePay` without its setters, since the contribution is fixed for the pay given)
+
+Both pays in `NhsPay` are required: a caller with no pay above the scale salary passes the salary as each.
 
 ## Working week (`working-week.ts`)
 
@@ -374,8 +381,14 @@ What the minimum age means and what it leaves out is in [`how-it-works.md`](how-
 | `annualiseHourly` | Convert an hourly rate to an annual salary at a given week |
 | `contractWeekInForce` | The full-time week of the national contract a doctor's or salaried dentist's grade is employed on, in force on a date |
 | `longestContractWeekInForce` | The longest full-time week any national contract held sets, in any nation, in force on a date |
+| `CONTRACT_FAMILIES` | The contract families a week is counted for: Agenda for Change and the national medical and dental contracts |
+| `standardWeek` | A contract family's full-time week in force on a date, in the unit the contract counts it in |
+| `fteOf` | FTE for a contracted week, capped at 1; throws `RangeError` for a week in a unit the contract doesn't count in |
+| `WEEK_UNITS` | The units a contract counts its week in: hours, programmed activities or sessions |
 
-The documents each week comes from (the AfC circulars and handbook, and each doctor's and salaried dentist's terms and conditions) are in [`source-archive.md`](source-archive.md). The AfC week is held for 2025-26 and 2026-27 only, in every nation, so both AfC functions throw `RangeError` for a year no source sets. A contract week is held by nation for the scheme years `src/published/contract-weeks.ts` keys; `contractWeekInForce` and `longestContractWeekInForce` throw `RangeError` for another year, and the first for a grade with no national contract.
+**Types:** `ContractFamily`, `ContractedWeek` (a count in a `WeekUnit`), `WeekUnit`
+
+The documents each week comes from (the AfC circulars and handbook, and each doctor's and salaried dentist's terms and conditions) are in [`source-archive.md`](source-archive.md). The AfC week is held for 2025-26 and 2026-27 only, in every nation, so both AfC functions throw `RangeError` for a year no source sets. A contract week is held by nation for the scheme years `src/published/contract-weeks.ts` keys; `contractWeekInForce`, `longestContractWeekInForce`, `standardWeek` and `fteOf` throw `RangeError` for another year, and the first for a grade with no national contract. How a contracted week is counted is in [The contracted week](how-it-works.md#the-contracted-week).
 
 ## Medical and dental contracts (`medical-dental-contracts.ts`)
 
@@ -389,6 +402,18 @@ A grade's week is read through its contract by `contractWeekInForce`, under [Wor
 
 **Types:** `MedicalDentalContractId`, `MedicalDentalGradeId`
 
+## Pay elements (`pay-elements.ts`)
+
+| Export              | Description                                              |
+| ------------------- | -------------------------------------------------------- |
+| `PAY_ELEMENT_KINDS` | The kinds of pay above the scale salary, one per kind of payslip line |
+| `RRP_BASES`         | How a recruitment and retention premium is stated: a percentage or a fixed sum |
+| `RRP_TERMS`         | A premium's term: long or short                          |
+
+A `Post` prices each element and judges its pensionability in one place, `post.elementLines`, a `PayElementLine` per element (`element`, `pay`, `pensionable`); `grossPay` and `pensionablePay` sum it. Each rule and its source is in [Pay above the scale salary](how-it-works.md#pay-above-the-scale-salary).
+
+**Types:** `PayElement`, `PayElementKind`, `PayElementLine`, `RrpBasis`, `RrpTerm`
+
 ## Posts & resolvers (`post.ts`, `role.ts`, `resolver.ts`)
 
 The types below are the surface of a domain model set out in [`pay-frameworks.md`](pay-frameworks.md): what a framework is, why `Role` is discriminated by it, and where the library stops and the consumer begins. This section lists the exports; that one says why they are shaped this way.
@@ -397,7 +422,7 @@ The types below are the surface of a domain model set out in [`pay-frameworks.md
 | ---------------- | ---------------------------------------- |
 | `Post`           | Immutable salaried post; derives         |
 |                  | take-home, pension tier and tax          |
-| `NO_ADJUSTMENTS` | Empty `PostAdjustments` for a plain post |
+| `NO_ADJUSTMENTS` | Empty `PostAdjustments` for a plain post, with no pay elements |
 | `afcResolver`    | Build a `Post` from an AfC band + point  |
 
 All resolvers implement `PayScaleResolver` (`availableGrades` / `fromSalary` / `latestYearFor`) and fail loud (`ScaleUnavailable`) for unpublished data. A resolver's `fromSalary(salary, identity)` builds an off-scale (`vsm`) `Post` from a salary and a `PostIdentity` (nation, pay year, tax year); `Post.fromSalary(salary, identity, role)` requires the `role`, so a post is never quietly off-scale. `fromPoint` and `fromScalePoint` take one query object naming the point and both years (`ScaleYears`, the pay year and tax year of a `PostIdentity`); the medical and dental queries carry the whole identity.
@@ -458,19 +483,13 @@ All resolvers implement `PayScaleResolver` (`availableGrades` / `fromSalary` / `
 
 **Types:** `AfcRegionId`, `ResolvedRegion`
 
-## Format (`format.ts`)
+## Year labels (`year-label.ts`)
 
-| Export             | Description                        |
-| ------------------ | ---------------------------------- |
-| `fmtSalary`        | Format exact salary (e.g. £31,049) |
-| `formatGBP`        | Format GBP, no decimals            |
-| `formatGBPPrecise` | Format GBP with pence              |
-| `fmtMoney`         | Format rounded money               |
-| `fmtPct`           | Format percentage (e.g. 8.3%)      |
-| `formatPct`        | Format percentage (Intl)           |
-| `formatPctPrecise` | Percentage to 2dp where they carry |
-|                    | signal (0.08% admin levy; 23.7%)   |
-| `yearLabel`        | Convert '2025-26' to '2025/26'     |
+| Export      | Description                                   |
+| ----------- | --------------------------------------------- |
+| `yearLabel` | A pay or tax year as its sources print it: '2025/26' |
+
+`yearLabel` is the only formatting export; how a page prints money and percentages is its own.
 
 ## Additional pension (`additional-pension.ts`)
 
@@ -500,6 +519,7 @@ All data lookups fail loud rather than defaulting:
 | `PensionTiersUnavailable`    | No pension tiers for a year/nation     |
 | `AwardUnavailable`           | No pay award for a year/nation         |
 | `RetirementFactorOutOfRange` | Retirement period beyond the GAD table |
+| `RuleUnsourced`              | A rule the library hasn't read: a payment's pensionability or rate with no source |
 | `PayPathUnavailable`         | No current pay to build a pay path from |
 | `AdditionalPensionUnavailable` | An additional pension purchase the tables do not price or the rules forbid; `code` says which |
 | `ADDITIONAL_PENSION_REFUSALS` | The codes `AdditionalPensionUnavailable` carries |
