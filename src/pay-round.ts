@@ -62,7 +62,10 @@ export type RoundStatus =
   | 'forthcoming'
   /** Announced, and not yet on a payslip so far as anyone has said. */
   | 'pending'
-  /** Expected month gone, or never stated; nobody has checked. */
+  /** Expected month gone, or never stated, and no payment is recorded.
+   *  Covers a round nobody has checked and one checked without finding
+   *  an official statement; the award's `paymentCheckedOn` tells them
+   *  apart. */
   | 'unconfirmed'
   /** Observed in salaries, with a date behind it. */
   | 'inPayment';

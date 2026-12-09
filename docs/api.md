@@ -143,7 +143,7 @@ A `ForthcomingChange` is a change agreed but not yet expressible as a percentage
 
 **Types:** `PayRound`, `RoundStatus`
 
-A derived view over the award table and the published scales, so a page asks one question instead of assembling the answer from the award's `kind`, its dates and a document's currency. The status is a closed union — `overdue`, `forthcoming`, `pending`, `unconfirmed`, `inPayment` — and `pending` expires to `unconfirmed`, never to `inPayment`: nothing here observes whether money arrived, and only `confirmedInPay` on the award records that somebody checked. `SourceCurrency` answers a different question, document shelf-life, and is not a pay state.
+A derived view over the award table and the published scales, so a page asks one question instead of assembling the answer from the award's `kind`, its dates and a document's currency. The status is a closed union — `overdue`, `forthcoming`, `pending`, `unconfirmed`, `inPayment` — and `pending` expires to `unconfirmed`, never to `inPayment`: nothing here observes whether money arrived, and only `confirmedInPay` on the award records that it did. `paymentCheckedOn` on the award is the day somebody last looked for an official statement that it did and found none; it never changes the status, and separates a checked `unconfirmed` round from one nobody has looked at. `SourceCurrency` answers a different question, document shelf-life, and is not a pay state.
 
 ## AfC allowances (`allowances.ts`)
 

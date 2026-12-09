@@ -305,6 +305,12 @@ describe('medical & dental awards (vs cited fixture)', () => {
       expect(award.expectedInPayWords)
         .toBe(blankAsAbsent(row.expected_in_pay_words));
       expectWordsNameMonth(award);
+      // Our own record, not the publisher's: the day somebody last
+      // looked for an official statement of payment. Pinned so a
+      // medical or dental row cannot gain or lose a check without the
+      // fixture saying so.
+      expect(award.paymentCheckedOn)
+        .toBe(blankAsAbsent(row.payment_checked_on));
       // Provenance is asserted, not just carried: an award whose
       // instrument drifts from its cited source fails here.
       expect(award.source.issuer).toBe(row.issuer);

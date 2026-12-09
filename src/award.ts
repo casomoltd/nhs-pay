@@ -166,6 +166,20 @@ export interface PayAward {
    * quietly resolve itself.
    */
   readonly confirmedInPay?: IsoDate;
+  /**
+   * The date we last looked for a published government document saying
+   * the award had reached salaries, and found none.
+   *
+   * Not a confirmation, and it never moves the round's status: a search
+   * that found nothing is not evidence of payment or of its absence. It
+   * exists so a consumer can tell "we looked on this day and nothing
+   * official says so" from "nobody has looked", which
+   * {@link confirmedInPay} being absent cannot. Only a government
+   * publication counts; a press report, a union update or a payslip is
+   * a pointer to one. Absent on a row nobody has checked, and of no
+   * interest once `confirmedInPay` is set.
+   */
+  readonly paymentCheckedOn?: IsoDate;
   readonly source: DocumentSource;
   /** The scales this award reaches. Derived from {@link AWARD_COVERAGE}
    *  at load, never authored, so the two cannot disagree. */
@@ -313,6 +327,15 @@ const AWARD_COVERAGE: Record<PayScaleId, AwardFamily> = {
 const SCOTLAND_2026_IN_PAY_WORDS =
   'begin appearing in salaries at the end of September';
 
+/**
+ * The day the Scottish 2026-27 senior award was last checked for
+ * payment. One search covered both families the announcement reaches:
+ * gov.scot, the Scottish Parliament's Official Report and written
+ * answers, and NHS Scotland's circulars. None says the award has been
+ * paid, and none says it has not.
+ */
+const SCOTLAND_2026_PAYMENT_CHECKED_ON = isoDate('2026-12-09');
+
 const AWARD_ROWS: readonly AwardRow[] = [
   {
     kind: 'settled',
@@ -389,6 +412,7 @@ const AWARD_ROWS: readonly AwardRow[] = [
     // The announcement's own words, quoted because they are finer
     // than the month field can hold. Full sentence at the constant.
     expectedInPayWords: SCOTLAND_2026_IN_PAY_WORDS,
+    paymentCheckedOn: SCOTLAND_2026_PAYMENT_CHECKED_ON,
     source: DDRB_54_SCOTLAND,
   },
   {
@@ -398,6 +422,7 @@ const AWARD_ROWS: readonly AwardRow[] = [
     effectiveFrom: isoDate('2026-04-01'), expectedInPay: isoMonth('2026-09'),
     // One announcement covers both families, so both quote it.
     expectedInPayWords: SCOTLAND_2026_IN_PAY_WORDS,
+    paymentCheckedOn: SCOTLAND_2026_PAYMENT_CHECKED_ON,
     source: DDRB_54_SCOTLAND,
   },
   // Northern Ireland has accepted no 2026-27 medical & dental award.

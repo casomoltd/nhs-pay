@@ -177,6 +177,34 @@ describe('only a person moves a round into payment', () => {
   });
 });
 
+describe('a check that found nothing moves nothing', () => {
+  /** After the month Scotland's announcement named, and after the
+   *  day its payment was last checked for. */
+  const MID_DECEMBER = new Date(2026, 11, 15);
+
+  it.each([AWARD_FAMILIES.medical, AWARD_FAMILIES.salariedDental])(
+    'leaves Scotland %s unconfirmed, though it was checked',
+    (family) => {
+      const round = payRound(
+        NATION_KEYS.scotland, family, YEAR, MID_DECEMBER,
+      );
+      // That a check is on record is all this needs: the fixture pins
+      // which day.
+      expect(round.award?.paymentCheckedOn).toBeDefined();
+      expect(round.award?.confirmedInPay).toBeUndefined();
+      expect(round.status).toBe('unconfirmed');
+    },
+  );
+
+  it('records no check for a round nobody has looked at', () => {
+    const round = payRound(
+      NATION_KEYS.england, AWARD_FAMILIES.medical, YEAR, MID_DECEMBER,
+    );
+    expect(round.award?.paymentCheckedOn).toBeUndefined();
+    expect(round.status).toBe('unconfirmed');
+  });
+});
+
 describe('the questions with no honest answer throw', () => {
   it('refuses a round the award table does not reach', () => {
     // No nation has a 2025-26 medical row, so absence says nothing
