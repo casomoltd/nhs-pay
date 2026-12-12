@@ -238,7 +238,10 @@ const NHSBSA_2026_27: PensionTier[] = [
 //    it. The revised 2025/26 values exist, but as Table 1 of the
 //    FOLLOWING year's circular (2026/03), effective 1 April 2026.
 //    The tell is that Table 1 of year N+1 normally equals Table 2 of
-//    year N and here it does not; that divergence IS the revision.
+//    year N and here it does not; that divergence IS the revision. Each
+//    2026/03 Table 1 upper bound from tier 2 to tier 8 is the 2025/07
+//    one × 1.044 / 1.0425, to within £1 of rounding (£27,899 → £27,940,
+//    £79,910 → £80,025); tier 1's £13,330 is the same in both.
 //
 // 2. Both tables here are Table 2. SPPA publishes two per circular —
 //    Table 1 assesses on the PREVIOUS year's earnings and covers most
@@ -246,9 +249,14 @@ const NHSBSA_2026_27: PensionTier[] = [
 //    and job changers. We model Table 2 only, which is the choice the
 //    rest of this file makes for every scheme. For 2025/26 the two
 //    genuinely disagree (~£41 at the tier-3 floor) because of the
-//    revision above — the only year the identity breaks. No rendered
-//    figure is affected: all 25 revised Scottish pay points were
-//    checked and none lands in a different tier.
+//    revision above — the only year the identity breaks. Under Table 1
+//    none of the 25 revised Scottish AfC pay points lands in a different
+//    tier, but five 2025/26 medical salaries do, all on closed grades:
+//    £52,811 (both Staff Grade scales, pre-1997 and PCS(DD)1997/5) and
+//    £52,812 (2008 Specialty Doctor minimum) fall from 11.2% to 10.5%,
+//    and £79,993 (2008 Associate Specialist), £79,994 (PCS(DD)1997/5
+//    Staff Grade) and £80,007 (2008 Specialty Doctor point 6) from 12.7%
+//    to 11.6%. Table 2 is still the one modelled, so they carry its rate.
 //
 // 3. WHY two tables exist at all, and what it implies for every figure
 //    in this file. An AfC award takes effect on 1 April but reaches

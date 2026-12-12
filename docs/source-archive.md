@@ -169,6 +169,22 @@ Parent: <https://drive.google.com/drive/folders/1oUiomOoe8BeZsiEUzcjiHB1GUq12BGA
 | <a id="sa-18"></a>`SA-18` | SPPA, NHS Circular 2026/03 — employee contribution tier bandings from 1 April 2026 | 2026-04-01 | 2026-07-08 | [`1Pg2cKibBiezTdwal-4PURf72N-sjnUx6`](https://drive.google.com/file/d/1Pg2cKibBiezTdwal-4PURf72N-sjnUx6/view) | <https://pensions.gov.scot/sites/default/files/2026-03/2026_03_-_NHS_Employee_contribution_tier_bandings_from_1_April_2026.pdf> |
 | <a id="sa-72"></a>`SA-72` | NHSBSA, NHS Pension Scheme 1 October member contribution changes — employer information, v1 | 2022-10-01 | 2026-11-23 | [`1lV3sjyOACUyZ-ndw6SrLEue0rbbW1EE_`](https://drive.google.com/file/d/1lV3sjyOACUyZ-ndw6SrLEue0rbbW1EE_/view) | <https://www.nhsbsa.nhs.uk/sites/default/files/2022-09/McCloud_MemberContributionChanges_EmployerInfo_v1_202209.pdf> |
 
+### Note — SA-18's Table 1 restates the 2025/26 bands
+
+[`SA-18`](#sa-18) prints two tables. Table 2 is the 2026/27 bands, and the library's 2026/27 Scottish tiers match it band for band. Table 1 is headed "Pensionable earnings band in 2025/26", and every upper bound from tier 2 up differs from the 2025/26 tiers the library takes from [`SA-17`](#sa-17)'s Table 2:
+
+| Tier | SA-17 Table 2 (library) | SA-18 Table 1 |
+| ---- | ----------------------- | ------------- |
+| 2 | £13,331 to £27,899 | £13,331 to £27,940 |
+| 3 | £27,900 to £33,015 | £27,941 to £33,062 |
+| 4 | £33,016 to £41,423 | £33,063 to £41,482 |
+| 5 | £41,424 to £43,440 | £41,483 to £43,502 |
+| 6 | £43,441 to £52,803 | £43,503 to £52,879 |
+| 7 | £52,804 to £57,140 | £52,880 to £57,223 |
+| 8 | £57,141 to £79,910 | £57,224 to £80,025 |
+
+Both circulars are right. SA-17 uprated the bands by the 4.25% award; the award was later topped up to 4.4% under its CPI guarantee ([`SA-18`](#sa-18) §1.4), and Table 1 restates last year's bands for the top-up, since it sets 2026/27 rates on last year's earnings. Each upper bound from tier 2 to tier 8 is the SA-17 one × 1.044 / 1.0425, to within £1 of rounding; tier 1's £13,330 is the same in both. The library models Table 2 only, so the 2025/26 tiers stay on SA-17; why, and which pay points the difference reaches, is in [`src/pension.ts`](../src/pension.ts) beside `SPPA_2025_26`.
+
 ## benefit-statements
 
 Parent: <https://drive.google.com/drive/folders/1Wk_zX6BGvK7IafR4zE_C9GTM1bWxh1p2>
