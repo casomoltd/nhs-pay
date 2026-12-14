@@ -19,6 +19,7 @@ import {normalPensionAge} from '../src/pension/ages.js';
 import type {DeclaredPay} from '../src/pay-path.js';
 import {getAfcScales} from '../src/index.js';
 import {schemeYearEnd, schemeYearEndFor} from '../src/pension/scheme-year.js';
+import {drawTogether, spanOf} from './helpers.js';
 
 const TODAY = new Date(2026, 8, 23);
 const band6 = getAfcScales('2026-27', 'england')
@@ -58,9 +59,7 @@ describe('a pay path moves a pension only within its pay ratios', () => {
     const valued = (declared: DeclaredPay[]) =>
       memberBenefits({
         dateOfBirth: iso(born),
-        service: [{
-          section: SECTIONS.s2015, joined: isoDate(c.joined), left: null,
-        }],
+        service: [{section: SECTIONS.s2015, span: spanOf(c.joined, null)}],
         pay: {
           declared,
           current: {todaysMoney: pay, asAt: iso(TODAY)},
@@ -73,13 +72,13 @@ describe('a pay path moves a pension only within its pay ratios', () => {
       }, {assumedCpi: 0.02, pastYears: 'assumed'}, TODAY);
     const choices = {
       leaving: iso(leaving), drawing: iso(drawing),
-      remedy: {kind: 'none'}, cash: {kind: 'automatic-only'},
+      basis: 'none', cash: {kind: 'automatic-only'},
     } as const;
     const benefits = valued([]);
-    const position = benefits.at(choices);
-    const flat = valued(
+    const position = drawTogether(benefits, choices);
+    const flat = drawTogether(valued(
       years.map((schemeYearEnd) => ({schemeYearEnd, todaysMoney: pay})),
-    ).at(choices);
+    ), choices);
 
     const ratios = years.map((y) => benefits.payPath.payFor(y).pay / pay);
     const ratio = position.crystallised.pension.real

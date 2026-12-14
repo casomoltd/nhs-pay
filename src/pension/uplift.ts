@@ -27,6 +27,8 @@
 import {activeRatePct, appliedOnFor} from '../revaluation.js';
 import {invariant} from '../errors.js';
 import {dayAfter, monthsCountingPart, MONTHS_PER_YEAR} from '../dates.js';
+import {leaverIndexPercent} from './leaver.js';
+import {pointsToDecimal} from './prices.js';
 import type {CpiEntry, CpiSource, Prices} from './prices.js';
 import {schemeYearAfter, schemeYearEndFor} from './scheme-year.js';
 import type {SchemeYearEnd} from './scheme-year.js';
@@ -64,19 +66,25 @@ export type UpliftSource = (
   schemeYearEnd: SchemeYearEnd,
 ) => AppliedUplift;
 
+/** The leaving that opened a break the member came back from. */
+export interface LeavingForABreak {
+  readonly lastDay: Date;
+  /** The months its leaver adjustment counted. */
+  readonly months: number;
+}
+
 /**
  * The three phases. Ordered by date and DERIVED from the member's
  * own dates: a phase is never "entered", so there are no
  * transitions to guard and no machine to run.
  *
- * FOUNDING ASSUMPTION, and this is where it lives: the phases are
- * TOTALLY ORDERED and each occurs at most once, because the input
- * carries a single exitDate. One unbroken membership — join,
- * contribute, leave, draw. A career break or a return to the
- * scheme cannot be expressed, and would be modelled as continuous
- * active service, OVERSTATING the pension. Relaxing it later
- * means allowing the sequence to repeat, which this shape already
- * permits: phase is computed per year from the member's dates.
+ * The phases are TOTALLY ORDERED and each occurs at most once, because
+ * a walk has one exit date: the last day its pot builds to. A gap the
+ * member came back from inside five years is not an exit. They stay
+ * active through it and are paid nothing, since SI 2015/94 Sch 9 para 2
+ * takes them "to be in pensionable service during the break". After a
+ * longer gap the first pot stays closed, and the return opens a second,
+ * walked on its own with its own exit date.
  */
 export const MEMBER_PHASES = {
   active: 'active',
@@ -85,16 +93,21 @@ export const MEMBER_PHASES = {
 } as const;
 
 /** Active until the member leaves, deferred until they draw, in
- * payment after. Derived from dates; never entered.
+ * payment after. Derived from dates; never entered. With no exit
+ * year the member is still building, and every year is active; with
+ * no drawn year, every year after leaving is deferred.
  *
  * Lives beside the rule it selects, because the rule is a
  * function of phase alone and this is the only way a phase is
  * ever obtained. */
 export function phaseAt(
-  year: SchemeYearEnd, exitYear: SchemeYearEnd, retireYear: SchemeYearEnd,
+  year: SchemeYearEnd, exitYear: SchemeYearEnd | null,
+  drawnYear: SchemeYearEnd | null,
 ): MemberPhase {
-  if (year <= exitYear) return MEMBER_PHASES.active;
-  return year < retireYear ? MEMBER_PHASES.deferred : MEMBER_PHASES.inPayment;
+  if (exitYear === null || year <= exitYear) return MEMBER_PHASES.active;
+  return drawnYear === null || year < drawnYear
+    ? MEMBER_PHASES.deferred
+    : MEMBER_PHASES.inPayment;
 }
 
 /** Pensions Increase: CPI, floored at zero. Prices falling does
@@ -129,8 +142,8 @@ export function deferredRatePct(cpi: number): number {
  *
  * The walk's opening rates and the seed both go through
  * `openingUpliftFor`, which fixes the series once so they cannot
- * choose differently. The ledger's leaver adjustment reads the
- * in-service rate from here directly, from the same series.
+ * choose differently. `leaverAdjustmentOn` (`leaver.ts`) reads the
+ * leaving year's rate from the same series.
  *
  * That the published rates ARE `CPI + 1.5` is not asserted here,
  * because nothing here reads them: the rule is checked against
@@ -200,24 +213,50 @@ export function upliftsFor(
  * So the uplift that opens the year after is a share of the
  * deferred or in-payment rate: the months the pension has run by
  * that April, over twelve. See `firstIncreaseShare`.
+ *
+ * No drawing date is asked: a deferred pension and one in payment
+ * take the same rate.
  */
 export function openingUpliftFor(
   seedSchemeYearEnd: SchemeYearEnd,
-  exitDate: Date,
-  retirementDate: Date,
+  exitDate: Date | null,
   prices: Prices,
 ): AppliedUplift {
-  const phase = phaseAt(
-    schemeYearAfter(seedSchemeYearEnd),
-    schemeYearEndFor(exitDate),
-    schemeYearEndFor(retirementDate),
-  );
+  const exitYear = exitDate === null ? null : schemeYearEndFor(exitDate);
+  const phase = phaseAt(schemeYearAfter(seedSchemeYearEnd), exitYear, null);
   const uplift = upliftsFor(phase, prices.cpiFor)(seedSchemeYearEnd);
-  const firstAfterLeaving = seedSchemeYearEnd === schemeYearEndFor(exitDate);
-  if (!firstAfterLeaving) return uplift;
+  const firstAfterLeaving = seedSchemeYearEnd === exitYear;
+  if (exitDate === null || !firstAfterLeaving) return uplift;
   return {...uplift, percent: uplift.percent * firstIncreaseShare(
     exitDate, uplift.appliedOn,
   )};
+}
+
+/**
+ * What a balance stated during a break has to be multiplied by once the
+ * member comes back inside five years. Stated at the close of `at`, it
+ * holds the leaver adjustment and each later April's deferred increase; the
+ * account they come back to is "adjusted as if the member had continued as
+ * an active member" from "the beginning of the break" (SI 2015/94 Sch 9
+ * para 18(2)). So the adjustment comes out, and each increase is swapped
+ * for that year's in-service one.
+ *
+ * That a statement taken during a break holds both is the library's
+ * reading: none has been seen.
+ */
+export function restoredOnReturn(
+  left: LeavingForABreak, at: SchemeYearEnd, prices: Prices,
+): number {
+  const leftIn = schemeYearEndFor(left.lastDay);
+  const growth = (percent: number) => 1 + pointsToDecimal(percent);
+  const riseAfter = (closed: SchemeYearEnd, exitDate: Date | null) =>
+    growth(openingUpliftFor(closed, exitDate, prices).percent);
+  let ratio =
+    1 / growth(leaverIndexPercent(prices.cpiFor(leftIn).cpi, left.months));
+  for (let closed = leftIn; closed < at; closed = schemeYearAfter(closed)) {
+    ratio *= riseAfter(closed, null) / riseAfter(closed, left.lastDay);
+  }
+  return ratio;
 }
 
 /**

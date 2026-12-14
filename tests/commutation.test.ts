@@ -24,7 +24,9 @@ import {
   cashAt,
   commute,
   nhsCommutationLimits,
+  standardLumpSumAllowance,
 } from '../src/commutation.js';
+import type {CashChoice, CommutationLimits} from '../src/commutation.js';
 import {createPrices} from '../src/pension/prices.js';
 import type {ProjectionMoney} from '../src/pension/money.js';
 
@@ -47,6 +49,15 @@ const limits = (assumedCpi = 0) => ({
  *  the cap is not also a test about inflation. */
 const flat = (amount: number): ProjectionMoney =>
   ({real: amount, nominal: amount, asAt: AT});
+
+/** Cash on a drawing whose whole pension can be swapped. */
+const cashOn = (
+  pension: ProjectionMoney, automaticLumpSum: ProjectionMoney,
+  choice: CashChoice, within: CommutationLimits,
+) => cashAt({
+  swappable: {pension, automaticLumpSum},
+  fixed: {pension: flat(0), automaticLumpSum: flat(0)},
+}, choice, within);
 
 /** A pension shaped the way the projection produces one: real
  *  is the zero-CPI run at 1.5%/yr, nominal the cpi run at
@@ -392,7 +403,7 @@ describe('nhsCommutationLimits', () => {
   const prices = createPrices(0.02, TODAY);
 
   it('pairs the scheme rate with the statutory allowance', () => {
-    const limits = nhsCommutationLimits(prices);
+    const limits = nhsCommutationLimits(prices, standardLumpSumAllowance(prices));
     expect(limits.commutationFactor).toBe(COMMUTATION_FACTOR);
     expect(limits.allowance.amount).toBe(LUMP_SUM_ALLOWANCE);
   });
@@ -402,12 +413,23 @@ describe('nhsCommutationLimits', () => {
        allowance forward, so any other anchor converts it across
        a gap the projection never travelled. */
     const asOf = new Date(2019, 3, 1);
-    const limits = nhsCommutationLimits(createPrices(0.02, asOf));
+    const dated = createPrices(0.02, asOf);
+    const limits = nhsCommutationLimits(dated, standardLumpSumAllowance(dated));
     expect(limits.allowance.asAt).toStrictEqual(asOf);
   });
 
   it('hands back the same prices it was given', () => {
-    expect(nhsCommutationLimits(prices).prices).toBe(prices);
+    const limits = nhsCommutationLimits(prices, standardLumpSumAllowance(prices));
+    expect(limits.prices).toBe(prices);
+  });
+
+  it('tests a lump sum against the allowance left, not the whole', () => {
+    // ITEPA 2003 s.637Q (SA-133): £268,275 less what earlier lump sums used.
+    const left = {amount: 10_000, asAt: TODAY};
+    const {lumpSum, limit} = commute(
+      flat(20_000), 1, nhsCommutationLimits(prices, left));
+    expect(lumpSum.real).toBe(10_000);
+    expect(limit.real.binding).toBe(LUMP_SUM_CAPS.Allowance);
   });
 
   it('agrees with a correctly hand-built record', () => {
@@ -419,8 +441,68 @@ describe('nhsCommutationLimits', () => {
       allowance: {amount: LUMP_SUM_ALLOWANCE, asAt: prices.asOf},
       prices,
     });
-    const composed = commute(pension, 1, nhsCommutationLimits(prices));
+    const composed = commute(
+      pension, 1, nhsCommutationLimits(prices, standardLumpSumAllowance(prices)));
     expect(composed).toStrictEqual(byHand);
+  });
+});
+
+describe('one total per draw', () => {
+  it('gives the sections\' own limits added up, over many members', () => {
+    // NHSBSA's form asks for cash section by section. Every section swaps at
+    // 12 to 1, so the limits are linear and add up, while the allowance
+    // stays clear. Pensions from £1,000 to £9,000, with and without an
+    // automatic lump sum of three times one of them.
+    const most = (pension: number, automatic: number) => cashOn(
+      flat(pension), flat(automatic), {kind: 'maximum'}, limits(),
+    ).lumpSum.real;
+    for (let legacy = 1_000; legacy <= 9_000; legacy += 1_000) {
+      for (let own = 1_000; own <= 9_000; own += 2_000) {
+        for (const automatic of [0, 3 * legacy]) {
+          expect(most(legacy + own, automatic), `${legacy}, ${own}`)
+            .toBeCloseTo(most(legacy, automatic) + most(own, 0), 6);
+        }
+      }
+    }
+  });
+});
+
+describe('1995 pension that can\'t be swapped '
+  + '(SI 1995/300 reg E7(1), SA-134)', () => {
+  // £4,000 of it, paying £12,000 automatically, beside £10,000 that can be
+  // swapped and pays nothing automatically.
+  const fixed = {pension: flat(4_000), automaticLumpSum: flat(12_000)};
+  const swappable = {pension: flat(10_000), automaticLumpSum: flat(0)};
+  const maximum = {kind: 'maximum'} as const;
+
+  it('stays out of the maximum, and its lump sum is paid on top', () => {
+    const {lumpSum, pensionGivenUp, residualPension, limit} = cashAt(
+      {swappable, fixed}, maximum, limits());
+    const swapped = 30 * 10_000 / 7;
+    expect(lumpSum.real).toBeCloseTo(12_000 + swapped, 6);
+    expect(pensionGivenUp.real).toBeCloseTo(swapped / 12, 6);
+    expect(residualPension.real).toBeCloseTo(14_000 - swapped / 12, 6);
+    expect(limit.real.amount).toBeCloseTo(lumpSum.real, 6);
+  });
+
+  it('uses up the allowance first', () => {
+    // £42,857 could be swapped for, and £12,000 of £50,000 is already used.
+    const {lumpSum, pensionGivenUp, limit} = cashAt(
+      {swappable, fixed}, maximum,
+      {...limits(), allowance: {amount: 50_000, asAt: TODAY}});
+    expect(lumpSum.real).toBeCloseTo(50_000, 9);
+    expect(pensionGivenUp.real).toBeCloseTo(38_000 / 12, 9);
+    expect(limit.real.binding).toBe(LUMP_SUM_CAPS.Allowance);
+    // Of 20 times the £10,833.33 left, and the cash: £266,666.67.
+    expect(limit.real.sharePct).toBeCloseTo(18.75, 9);
+  });
+
+  it('pays its automatic lump sum alone where it is all there is', () => {
+    const {lumpSum, pensionGivenUp} = cashAt({
+      swappable: {pension: flat(0), automaticLumpSum: flat(0)}, fixed,
+    }, maximum, limits());
+    expect(lumpSum.real).toBe(12_000);
+    expect(pensionGivenUp.real).toBe(0);
   });
 });
 
@@ -430,7 +512,7 @@ describe('cashAt — cash across a whole drawing', () => {
 
   it('is commute at the maximum when there is no automatic lump sum',
     () => {
-      const whole = cashAt(pension, nothing, {kind: 'maximum'}, limits());
+      const whole = cashOn(pension, nothing, {kind: 'maximum'}, limits());
       const alone = commute(pension, 1, limits());
       expect(whole.lumpSum).toEqual(alone.lumpSum);
       expect(whole.residualPension).toEqual(alone.residualPension);
@@ -438,7 +520,7 @@ describe('cashAt — cash across a whole drawing', () => {
 
   it('counts the automatic lump sum in the limit: (60P + 5A)/14', () => {
     const automatic = flat(60_000);
-    const {lumpSum, pensionGivenUp} = cashAt(
+    const {lumpSum, pensionGivenUp} = cashOn(
       pension, automatic, {kind: 'maximum'}, limits(),
     );
     expect(lumpSum.real).toBeCloseTo((60 * 20_000 + 5 * 60_000) / 14, 6);
@@ -448,9 +530,22 @@ describe('cashAt — cash across a whole drawing', () => {
     );
   });
 
+  it('states the limit as a share of all that is paid, where the allowance '
+    + 'left is under the automatic lump sum', () => {
+    // £30,000 is paid on £10,000 a year, whatever of it is tax-free.
+    const share = {...limits(), allowance: {amount: 5_000, asAt: TODAY}};
+    const {limit} = cashOn(
+      flat(10_000), flat(30_000), {kind: 'maximum'}, share);
+    expect(limit.real.sharePct).toBeCloseTo(100 * 5_000 / 230_000, 9);
+    const held = {pension: flat(10_000), automaticLumpSum: flat(30_000)};
+    const none = {pension: flat(0), automaticLumpSum: flat(0)};
+    expect(cashAt({swappable: none, fixed: held}, {kind: 'maximum'}, share)
+      .limit.real.sharePct).toBeCloseTo(100 * 5_000 / 230_000, 9);
+  });
+
   it('takes nothing extra on automatic-only', () => {
     const automatic = flat(60_000);
-    const got = cashAt(
+    const got = cashOn(
       pension, automatic, {kind: 'automatic-only'}, limits(),
     );
     expect(got.lumpSum.real).toBe(60_000);
@@ -460,7 +555,7 @@ describe('cashAt — cash across a whole drawing', () => {
   it('refuses a stated amount below the automatic or above the limit',
     () => {
       const automatic = flat(60_000);
-      const amount = (todaysMoney: number) => cashAt(
+      const amount = (todaysMoney: number) => cashOn(
         pension, automatic, {kind: 'amount', todaysMoney}, limits(),
       );
       expect(() => amount(59_999)).toThrow(RangeError);

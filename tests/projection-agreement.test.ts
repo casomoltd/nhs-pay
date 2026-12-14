@@ -23,6 +23,7 @@ import {
   schemeYearAfter, schemeYearEnd, schemeYearEndDate, schemeYearEndFor,
 } from '../src/pension/scheme-year.js';
 import type {SchemeYearEnd} from '../src/pension/scheme-year.js';
+import {drawTogether, spanOf} from './helpers.js';
 
 /** Read off the statement. */
 const STATED_PENSION = 3417.21;
@@ -50,22 +51,23 @@ function yearsAhead(): SchemeYearEnd[] {
   return years;
 }
 
-const projected = projectPension({
+const projectedTo = (drawn: typeof DRAWN) => projectPension({
   kind: 'statement',
   accruedPension: STATED_PENSION,
   statementDate: schemeYearEndDate(STATEMENT_YEAR),
   currentSalary: PENSIONABLE_PAY,
   dateOfBirth: isoToDate(BORN),
-  exitDate: isoToDate(DRAWN),
-  retirementDate: isoToDate(DRAWN),
+  exitDate: isoToDate(drawn),
+  retirementDate: isoToDate(drawn),
   npa: NPA,
   joinDate: isoToDate(JOINED),
   assumedCpi: 0,
 }, isoToDate(TODAY));
+const projected = projectedTo(DRAWN);
 
 const benefits = memberBenefits({
   dateOfBirth: BORN,
-  service: [{section: SECTIONS.s2015, joined: JOINED, left: null}],
+  service: [{section: SECTIONS.s2015, span: spanOf(JOINED, null)}],
   pay: {
     declared: yearsAhead()
       .filter((y) => y !== CURRENT_YEAR)
@@ -79,10 +81,10 @@ const benefits = memberBenefits({
   statement: {accruedPension: STATED_PENSION, yearEnd: STATEMENT_YEAR},
 }, {assumedCpi: 0, pastYears: PAST_YEARS.assumed}, isoToDate(TODAY));
 
-const award = benefits.at({
+const award = drawTogether(benefits, {
   leaving: DRAWN,
   drawing: DRAWN,
-  remedy: {kind: REMEDY_BASES.none},
+  basis: REMEDY_BASES.none,
   cash: {kind: CASH_CHOICES.automaticOnly},
 }).awards.find((a) => a.section === SECTIONS.s2015);
 if (!award) throw new Error('no 2015 Section award');
@@ -106,5 +108,12 @@ describe('projectPension and memberBenefits agree', () => {
       .toBeCloseTo(projected.annualPension.real, 6);
     expect(pension.after.nominal)
       .toBeCloseTo(projected.annualPension.nominal, 6);
+  });
+
+  it('on drawing nothing before 55, our own limit', () => {
+    expect(() => projectedTo(isoDate('2037-12-31')))
+      .toThrow(new RangeError(
+        'the library doesn\'t price a pension drawn before 55'));
+    expect(() => projectedTo(isoDate('2038-01-01'))).not.toThrow();
   });
 });

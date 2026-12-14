@@ -21,24 +21,44 @@ Two, and the split is load-bearing. [`docs/how-it-works.md`](docs/how-it-works.m
 - `src/pay-year.ts` -- a pay year's place on the scheme calendar, for every staff group (`schemeYearOfPayYear`, `payYearStartDate`), and whether a document issued on a date left arrears (`paidInArrears`); `scales.ts` builds `afcPayYearFor` on it
 - `src/pension.ts` -- NHS pension member tiers + the `PensionTiers` lookup VO + employer contribution rates
 - `src/pension-projection.ts` -- the deprecated flat-pay 2015 Section projection (`projectPension`): seed, the ledger walk and the pairing of its two runs. Factors are read through `factor-basis.ts`, the curve is `src/pension/curve.ts`, and commutation and the accrual arithmetic live elsewhere
-- `src/member/` -- a member's benefits across every section they hold, through `index.ts`, its one public door. `benefits.ts` builds them (`memberBenefits`): per set of retirement choices it refuses a drawing below the member's minimum pension age, sums each section's award and takes cash across the total. Its parts are internal: `types.ts` the vocabulary and answer shapes, `service.ts` the service periods derived and checked (the remedy window included), `valuation.ts` each section's award, and the member's derived state (`Built`, with its pay and cash series as one `CashRun`, built by `cashRunOn`), `input-period.ts` a tax year's pension input per arrangement
-- `src/sections/` -- the three sections, internal: each holds its own statute. `final-salary.ts` is the engine the 1995 and 2008 Sections share; `section-2015.ts` runs the career average ledger for the 2015 Section and for a remedy window valued on its rules
+- `src/member/` -- a member's benefits across every section they hold, through `index.ts`, its one public door. Its parts are internal:
+  - `benefits.ts` -- builds them (`memberBenefits`), immutable, with a method for each thing that can happen next. What they remember sits under a symbol the package doesn't export, read by `stateOf`
+  - `types.ts` -- the vocabulary and the answer shapes
+  - `service.ts` -- an account for each section the member was in, checked: the bars on going back to a legacy section, the remedy window, the linked 2015 Section service and the 2015 Section's pots
+  - `remedy.ts` -- the McCloud remedy's dates, the service it covers and the choice a member has
+  - `qualifying.ts` -- two years' qualifying service: each section's count, read off the accounts and the link, and who is refused for want of it
+  - `events.ts` -- what has happened since the record, and what each event refuses
+  - `built.ts` -- the member's derived state (`Built`, made again by `builtAs` after each event), with its pay and cash series as one `CashRun`
+  - `pots.ts` -- each career average pot, still held or stopped by a draw: the 2015 Section's own, and a remedy window's on the 2015 rules
+  - `career-average.ts` -- what a career average pot is worth: its award, whole or in part, its walk and its curve
+  - `valuation.ts` -- a legacy section's award on final salary, and today's holdings in every section
+  - `draw.ts` -- what one draw pays: each section's award summed, and cash across the total
+  - `partial.ts` -- partial retirement: what rules one out, and how its one share falls across the sections
+  - `input-period.ts` -- a tax year's pension input per arrangement, and the first year it's rough
+  - `annual-allowance.ts` -- that input year by year against the standard Annual Allowance, an estimate (`firstYearOver`)
+- `src/span.ts` -- a run of days (`Span`) and the gap between two: the one place a gap in service is measured (`gapBetween`), and the one way service is split at one (`groupsSplitBy`), where each rule says
+- `src/sections/` -- the three sections, internal: each holds its own statute. `section-1995.ts` and `section-2008.ts` hold each legacy section's rules, `final-salary.ts` is the engine the two share, the pension formula and the choice between runs, `runs.ts` splits the service it prices at each gap of 12 months, and `final-pay.ts` is each section's measure of final pay, counted one way for a member in the scheme throughout the years it looks back over and another for anyone else; `section-2015.ts` holds the factor a pension on the 2015 Section's rules takes
 - `src/pay-path.ts` -- a member's pay in every scheme year, on GAD's promotional curve (`src/gad/promotional-scale-2020.ts`) and their AfC ladder, each year labelled with its basis, with any salary sacrifice taken off in the path
-- `src/factor-basis.ts` -- the one door every early or late factor is read through: a basis keyed by pension age names the table each side of it reads, and the door judges the side from the dates. The citations of the tables behind the factors (`factorProvenance`) and the period-keyed 2015 ERF (`erf2015For`) live here too
+- `src/pay-cuts.ts` -- the cut in hours that comes with a partial retirement: the level it leaves hours at by the day or the month, and the years it has to last through
+- `src/factor-basis.ts` -- the one door every early or late factor is read through: a basis keyed by pension age names the table each side of it reads, and the door judges the side from the dates. It also refuses the early drawings a legacy section doesn't give a member who left first (`readLegacyFactor`). The citations of the tables behind the factors (`factorProvenance`) and the period-keyed 2015 ERF (`erf2015For`) live here too
 - `src/gad/factor-set.ts` -- the one GAD issue of the early and late factor tables every drawing reads, keyed by purpose, each table checked to be the one its purpose names and to share the issue's in-use date
 - `src/additional-pension.ts` -- buying extra 2015 Section pension: how much to buy now for a pension wanted at drawing, and its lump-sum or monthly price from GAD's purchase tables (`src/gad/additional-pension-*`)
 - `src/commutation.ts` -- exchanging pension for a tax-free lump sum, and the two caps on it (the scheme's 25% of capital value and the statutory Lump Sum Allowance). The projection depends on nothing here; this borrows two types from the pension layer -- `ProjectionMoney`, and the `Prices` the run walked with, so the allowance is carried forward at the rate the pension was actually projected at
 - `src/pension/ages.ts` -- the ages a member's pension turns on: the legacy sections' pension ages, the 2015 Section normal pension age from date of birth (legislated SPA timetable, floor 65, whole years), and the earliest age a member can draw, by first joining and drawing date
 - `src/pension/scheme-year.ts` -- the scheme year, 1 April to 31 March, named by the year its 31 March falls in: the `SchemeYearEnd` brand, its one mint and the dates that bound it. Imports nothing, so every module that dates a pension reads it without a cycle
 - `src/pension/seed.ts` -- where a 2015 Section walk starts (`LedgerSeed`): from a statement, from a balance stated on any day, or from the join date, each read once here
-- `src/pension/ledger.ts` -- the year-by-year walk from a seed (`buildLedger`): revaluation, the year's slice, the leaver adjustment and the drawing's factor, and the refusal of a read before a statement
+- `src/pension/ledger.ts` -- the year-by-year walk from a seed (`buildLedger`): revaluation, the year's slice, what a partial retirement takes and the leaver adjustment, with no early or late factor in it, and the refusal of a read before a statement
+- `src/pension/earnings.ts` -- what a scheme year's service earns: its pensionable pay for the months paid, less any sacrifice, and the 1/54 slice of it (`ACCRUAL_RATE`)
+- `src/pension/withdrawals.ts` -- a partial retirement's share of a 2015 Section pot
+- `src/pension/leaver.ts` -- the leaver index adjustment, for a last day of service or a partial retirement: its rate and the months it counts
+- `src/pension/served.ts` -- the service a walk is told of: which gap closes a pot, and the months a scheme year pays for, each counted once around a gap
 - `src/pension/uplift.ts` -- the uplift rule, a function of the member's phase alone, and the one uplift that opens the year after a seed
 - `src/pension/prices.ts` -- the price series a run walks with: an assumed CPI throughout, or each year's Revaluation Order where one exists, and the pay conversion between them, with its reverse, a cash amount brought into today's money (`todaysMoneyOf`)
 - `src/pension/history.ts` -- the 2015 Section's years before a statement, estimated in today's money for the chart and calibrated to land on the stated balance; never an input to the projection
 - `src/revaluation.ts` -- each Revaluation Order's September CPI, the date the scheme applied it, the instrument that made it and the active rate derived from its CPI (`activeRatePct`, CPI + 1.5); the applied rates are a test fixture (`tests/fixtures/revaluation-applied.csv`), not data
-- `src/dates.ts` -- package-private calendar arithmetic: anniversary-convention periods (for factor lookups), fractional years (for compounding) and month placement (the months a run of pay or a deduction falls in); never exported from the package root
+- `src/dates.ts` -- package-private calendar arithmetic: anniversary-convention periods (for factor lookups), fractional years (for compounding) and month placement (the months a run of pay or a deduction falls in); never exported from the package root, but for the `PaidMonths` type a public `PayPath` takes
 - `src/gad/factor-table.ts` -- `FactorTable` lookup VO over one GAD factor table, keyed by period (2015 Section) or by age (1995 and 2008 Sections); bounds derived from data, rounding policy on the table, provenance carried in the data; and `oneIssue`, the check that an issue's tables (the factor set's and the additional pension purchase tables) share one in-use date
-- `src/gad/erf-*.ts` / `src/gad/lrf-*.ts` -- verbatim per-table transcriptions of the current GAD consolidated-workbook issue (one file per table per issue; a superseded issue's files are deleted whole). Full-table mirror fixtures in `tests/fixtures/gad-*.csv` pin every printed cell
+- `src/gad/erf-*.ts` / `src/gad/lrf-*.ts` -- verbatim per-table transcriptions of the current GAD consolidated-workbook issue (one file per table per issue; a superseded issue's files are deleted whole, and the two kept in `tests/fixtures/statements/` are there for the document that read them). Full-table mirror fixtures in `tests/fixtures/gad-*.csv` pin every printed cell
 - `src/regions.ts` -- AFC region codes (nation + HCAS), mapped both ways: each region's nation and zone, and the region for a nation and zone (`afcRegionOf`, `baseAfcRegion`)
 - `src/hcas-zone.ts` -- the HCAS zone ids and the zone types, importing nothing, so every module that names a zone can without a cycle
 - `src/hcas.ts` -- England's zones by pay year (`englandHcasZones`), the supplement, and `grossSalary`, which reads the zones for a region's year
@@ -57,7 +77,7 @@ Two, and the split is load-bearing. [`docs/how-it-works.md`](docs/how-it-works.m
 - `src/scale-translators.ts` -- the verbatim->canonical row translators and row selectors the medical and dental translation layers share
 - `src/medical-scales.ts` / `src/dental-scales.ts` -- translation layer: select + map circular rows to the domain
 - `src/award.ts` -- pay awards per nation/year/family, each with its own source record (the exported circular sources a consumer cites, `AFC_SCOTLAND`, `AFC_W_02_2026` and the rest, live in `sources.ts`)
-- `src/values.ts` -- shared values: the per-cent unit (`PER_CENT`) and value objects (`SalaryRange`, and `salaryRangeOf`, the one producer of a scale's range)
+- `src/values.ts` -- shared values: the per-cent unit (`PER_CENT`), the rounding tolerance for a ratio at a limit (`ON_THE_LIMIT`), and value objects (`SalaryRange`, and `salaryRangeOf`, the one producer of a scale's range)
 - `src/scale-point.ts` -- `ScalePoint`, the canonical pay-scale point every scale reduces to and the resolvers read, `PayLadder`, and `onlyPointLabelled`, the one-point-per-label rule every family's lookup applies; its own module because it belongs to no one pay family
 - `src/document-source.ts` -- the record types for a cited document: `DocumentSource` for a dated one (with its currency against the next expected issue), `PageSource` for a publisher page that prints no date. Its own module so a scale can cite its source without a cycle through `award.ts`
 - `src/sources.ts` -- every published document the library cites, one record each, across its five kinds (award instruments, scale circulars, allowance letters, scheme statements, legislation)
@@ -98,6 +118,8 @@ paye-calc handles the generic UK tax/NI/pension maths; nhs-pay handles the NHS-s
 
 Read it before replacing any source file. It carries the one operational rule that can actually break the archive: replace via Drive's *Manage versions*, never delete-and-reupload.
 
+A rule is cited only to a document from the body that makes or runs it: legislation, NHSBSA, DHSC, GAD, HM Treasury, or another UK scheme's administrator as supporting evidence. Unions, advisers and forums are leads, never sources. Our own record of an official tool's output may back a test, labelled as ours, but never stands as a rule's source.
+
 The **GAD factors** are transcribed verbatim in `src/gad/`, one file per table per issue, each carrying its own provenance. Their source of record is GAD's consolidated workbook, not the NHSBSA member extract: the workbook alone carries the version-control sheet that says which release last touched each table.
 
 **Every GAD table held is checked before it is trusted**: each is checked against the workbook's *Version control* sheet and diffed cell by cell, and when that was last done is recorded in [`docs/source-archive.md`](docs/source-archive.md#gad-factors). Do both before trusting a later workbook — a table can be reissued without its number changing.
@@ -116,6 +138,8 @@ The projection oracle is a real Annual Benefit Statement (redacted) and a ten-ye
 ## Test fixtures
 
 Regression test CSVs live in `tests/fixtures/`.
+
+`tests/fixtures/statements/` holds documents the scheme printed for real members, transcribed from a redacted copy that is already in the archive, each naming its `SA-` id. `check:personal-data` reads this folder and no other under `tests/`. A person still checks each one for a name, a membership number and a date of birth before it goes in.
 
 The model's oracles are not CSVs: a real, redacted Annual Benefit Statement for the 2015 Section's ledger, and an invented member worked independently for member benefits. What each is and why it can be trusted is in [`docs/how-it-works.md`](docs/how-it-works.md#checking-it).
 

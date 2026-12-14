@@ -8,11 +8,10 @@
 import {taxYearEnd} from '@casomoltd/paye-calc';
 import {describe, expect, it} from 'vitest';
 import {isoDate, isoMonth} from '../src/iso-date.js';
-import {memberBenefits, REMEDY_BASES} from '../src/member/index.js';
+import {memberBenefits} from '../src/member/index.js';
 import type {Member} from '../src/member/index.js';
 import {buildPayPath} from '../src/pay-path.js';
 import type {MemberPay, Sacrifice} from '../src/pay-path.js';
-import {buildLedger} from '../src/pension/ledger.js';
 import {
   createPrices, createPublishedPrices,
 } from '../src/pension/prices.js';
@@ -20,7 +19,8 @@ import {schemeYearEnd, schemeYearEndDate} from '../src/pension/scheme-year.js';
 import {seedFromJoinDate} from '../src/pension/seed.js';
 import {
   bestSingleOf3, meanOf3ConsecutiveIn10,
-} from '../src/sections/final-salary.js';
+} from '../src/sections/final-pay.js';
+import {spanOf, unbrokenLedger} from './helpers.js';
 
 const TODAY = new Date(2026, 8, 23);
 const NO_INFLATION = createPrices(0, TODAY);
@@ -72,9 +72,7 @@ describe('a cash series takes off the cash deducted', () => {
 describe('a tax year\'s pension input', () => {
   const member: Member = {
     dateOfBirth: isoDate('1980-06-15'),
-    service: [{
-      section: 'section-2015', joined: isoDate('2016-04-01'), left: null,
-    }],
+    service: [{section: 'section-2015', span: spanOf('2016-04-01', null)}],
     pay: payOf(54_000, [lease('2026-04', '2027-03')]),
     statement: {accruedPension: 10_000, yearEnd: schemeYearEnd(2026)},
   };
@@ -85,10 +83,7 @@ describe('a tax year\'s pension input', () => {
         member, {assumedCpi, pastYears: 'assumed'}, TODAY,
       );
       const {arrangements: [own]} = benefits.pensionInputPeriod(
-        taxYearEnd(2027),
-        {leaving: isoDate('2045-03-31'), remedy: {kind: REMEDY_BASES.none}},
-        0,
-      );
+        taxYearEnd(2027), 0);
       // Read at no inflation: 10,000 revalued at 1.5% is 10,150, plus
       // (54,000 - 12 x 510) / 54 = 47,880 / 54.
       expect(own.pensionClosing, `built at ${assumedCpi}`)
@@ -190,13 +185,12 @@ describe('a member who joins and leaves in one scheme year', () => {
     const path = buildPayPath(
       BORN, payOf(54_000, [sacrifice]), NO_INFLATION,
     );
-    const [row] = buildLedger({
+    const [row] = unbrokenLedger({
       seed: seedFromJoinDate(new Date(2026, 5, 20)),
       payIn: (year, paid) => path.payForMonths(year, paid),
       exitDate: new Date(2027, 2, 31),
-      retirementDate: new Date(2045, 0, 1),
+      drawnInFull: new Date(2045, 0, 1),
       prices: NO_INFLATION,
-      drawingFor: () => null,
       through: schemeYearEnd(2027),
     }).years;
     return row.pensionableEarnings;

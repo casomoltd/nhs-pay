@@ -8,9 +8,10 @@
  * a pension already produced. It borrows two types from the
  * pension layer: `ProjectionMoney`, the pair every figure travels
  * as, and the `Prices` the projection ran with, so the allowance
- * is carried forward at the SAME assumption the pension was
- * projected at and cannot silently use another. `memberBenefits`
- * calls {@link cashAt} across every section's crystallised total.
+ * is carried forward at the assumption the pension was projected
+ * at. The allowance itself, and the date it is stated on, are the
+ * caller's to give. `memberBenefits` calls {@link cashAt} across
+ * every section's crystallised total.
  *
  * ── Only one figure here is an NHS rule ─────────────
  *
@@ -25,10 +26,10 @@
  */
 
 import {invariant} from './errors.js';
-import {divideMoney, minusMoney, moneyAt} from './pension/money.js';
+import {divideMoney, minusMoney, moneyAt, sumMoney} from './pension/money.js';
 import type {ProjectionMoney} from './pension/money.js';
 import type {Prices} from './pension/prices.js';
-import {PER_CENT} from './values.js';
+import {ON_THE_LIMIT, PER_CENT} from './values.js';
 
 // ── The scheme's own rule ───────────────────────────
 
@@ -54,8 +55,11 @@ export const COMMUTATION_FACTOR = 12;
 // ── HMRC's rules ────────────────────────────────────
 // None of the three below is an NHS rule. They are limbs of one
 // statutory test — Schedule 29 Finance Act 2004, paragraphs 2
-// and 2C — which makes the permitted maximum the LOWER of the
-// applicable amount and the member's available allowance.
+// and 2C — which makes the permitted maximum the LOWEST of the
+// applicable amount and the member's two available allowances.
+// The Lump Sum and Death Benefit Allowance is larger than the
+// Lump Sum Allowance and never binds on what is modelled here,
+// so two are applied.
 
 /**
  * The most of a member's benefits HMRC lets them take as a
@@ -149,6 +153,17 @@ export const VALUATION_FACTOR = 20;
  * docs/how-it-works.md.
  */
 export const LUMP_SUM_ALLOWANCE = 268275;
+
+// ── A statutory figure that caps nothing here ───────
+
+/**
+ * The statutory **Lump Sum and Death Benefit Allowance**: "An individual's
+ * 'lump sum and death benefit allowance' is £1,073,100" (ITEPA 2003 s.637R,
+ * SA-133). Not one of the three above: it limits no lump sum
+ * here. The NHS scheme's least pension for a partial retirement is a share
+ * of it (`member/partial.ts`).
+ */
+export const LUMP_SUM_AND_DEATH_BENEFIT_ALLOWANCE = 1073100;
 
 // ── Which limb bound ────────────────────────────────
 
@@ -254,21 +269,29 @@ export interface CommutationLimits {
  * `createPrices` of its own, a literal `12`. Two consumers
  * already spelled the date two ways.
  *
- * So the combination is published once, here, beside the
- * constants it pairs. Pass the `prices` your own projection
- * returned; the allowance is stated at that run's anchor,
- * because these are the prices that will convert it and
- * anchoring it anywhere else converts it across a gap the
- * projection never travelled.
+ * So the scheme's rate is bound once, here, and the caller gives the
+ * other two. Pass the `prices` your own projection returned.
+ *
+ * `allowance` is what the member has left of the Lump Sum Allowance:
+ * {@link standardLumpSumAllowance} where no earlier lump sum used any, and
+ * `MemberBenefits.allowanceLeft` after a draw. Both are dated at their
+ * prices' own anchor, so pass the one that came from these `prices`: an
+ * allowance dated anywhere else is converted across a gap the projection
+ * never travelled. It is asked for rather than assumed whole, because a
+ * second lump sum tested against a whole allowance reads as tax-free when
+ * it isn't (ITEPA 2003 s.637Q, SA-133).
  */
 export function nhsCommutationLimits(
   prices: Prices,
+  allowance: DatedAmount,
 ): CommutationLimits {
-  return {
-    commutationFactor: COMMUTATION_FACTOR,
-    allowance: {amount: LUMP_SUM_ALLOWANCE, asAt: prices.asOf},
-    prices,
-  };
+  return {commutationFactor: COMMUTATION_FACTOR, allowance, prices};
+}
+
+/** The whole Lump Sum Allowance, stated at the run date, for a member who
+ *  has used none of it. */
+export function standardLumpSumAllowance(prices: Prices): DatedAmount {
+  return {amount: LUMP_SUM_ALLOWANCE, asAt: prices.asOf};
 }
 
 // ── Outputs ─────────────────────────────────────────
@@ -284,14 +307,18 @@ export function nhsCommutationLimits(
  * least able to test it.
  */
 export interface LumpSumLimit {
-  /** The permitted maximum: the lower of the two limbs. */
+  /** The most cash this ruler lets the member take tax-free, the automatic
+   *  lump sums included. The lower of the two limbs, each of which counts
+   *  the lump sum of any pension that can't be swapped. */
   readonly amount: number;
   /**
    * Which limb set `amount`. Equal limbs report `Allowance` — at
    * the crossover the allowance is what stops it moving.
    */
   readonly binding: LumpSumCap;
-  /** The applicable-amount limb, before the allowance. */
+  /** The applicable-amount limb, before the allowance: worked on the
+   *  pension that can be swapped, with the lump sum of any that can't
+   *  added to it. */
   readonly schemeMax: number;
   /**
    * The allowance actually tested against, in this ruler — so a
@@ -307,11 +334,14 @@ export interface LumpSumLimit {
    * member can check the rule against — so it is reported here
    * rather than left to a consumer to re-derive from the capital
    * value, which is not a figure this library otherwise hands
-   * out. It is HMRC_LUMP_SUM_CAP_PCT exactly when the scheme
-   * limb binds, and LESS when the allowance does: a flat cash
-   * cap is a smaller share of a larger pension. A control whose
-   * ceiling is labelled 25% while the allowance binds is telling
-   * the member a share they are not taking.
+   * out. Where every pension drawn can be swapped, it is
+   * HMRC_LUMP_SUM_CAP_PCT exactly when the scheme limb binds, and
+   * LESS when the allowance does: a flat cash cap is a smaller
+   * share of a larger pension. Pension that can't be swapped
+   * counts in the capital value and gives only its own lump sum,
+   * so beside some the share is below that cap on either limb. A
+   * control whose ceiling is labelled 25% then is telling the
+   * member a share they are not taking.
    */
   readonly sharePct: number;
 }
@@ -391,7 +421,7 @@ export interface CommutationResult {
  * it would put a pair of bare, ruler-less numbers on the public
  * API — the very thing {@link DatedAmount} exists to prevent.
  * Callers get both rulers' limits from {@link commute}, and from
- * {@link cashAt} through a `Position`, via {@link limitsIn}.
+ * {@link cashAt} through a `Drawn`, via {@link limitsIn}.
  */
 function lumpSumLimit(
   {pension, automatic, allowance, commutationFactor}: {
@@ -406,7 +436,7 @@ function lumpSumLimit(
     readonly allowance: number;
     readonly commutationFactor: number;
   },
-): LumpSumLimit {
+): Omit<LumpSumLimit, 'sharePct'> {
   if (commutationFactor <= 0) {
     throw new RangeError(
       `Commutation factor must be positive, got `
@@ -434,32 +464,49 @@ function lumpSumLimit(
      only that the rearrangement agrees with itself; checking the
      ORIGINAL form proves the rearrangement is right. This is the
      one guard here that could fail without the line above it
-     already being obviously wrong.
-
-     The tolerance is not slack: at the scheme limb the two sides
-     are EQUAL, and float leaves them differing by up to ~6e-11
-     in either direction across the realistic range. */
-  const capitalValue =
-    VALUATION_FACTOR
-      * (pension - (amount - automatic) / commutationFactor)
-    + amount;
+     already being obviously wrong. The tolerance absorbs rounding
+     and nothing else: where the scheme limb binds the two sides are
+     equal, and float leaves them up to about 6e-11 of the capital
+     value apart across the realistic range. */
+  const capitalValue = capitalValueOf(
+    amount, {pension, automatic}, commutationFactor);
   invariant(
-    amount - cap * capitalValue <= Math.abs(capitalValue) * 1e-9,
+    amount - cap * capitalValue <= Math.abs(capitalValue) * ON_THE_LIMIT,
     `Lump sum ${amount} exceeds ${HMRC_LUMP_SUM_CAP_PCT}% of `
     + `capital value ${capitalValue} — the fixed point is wrong`,
   );
 
   return {
     amount,
-    sharePct: capitalValue === 0
-      ? 0
-      : (amount / capitalValue) * PER_CENT,
     binding: boundByAllowance
       ? LUMP_SUM_CAPS.Allowance
       : LUMP_SUM_CAPS.Scheme,
     schemeMax,
     allowance,
   };
+}
+
+/**
+ * The capital value of what is crystallised, where `amount` is the most
+ * cash that is tax-free: all the cash paid, and the pension left after it.
+ * The automatic lump sum is paid in full even where `amount` is less, and
+ * only cash above it costs pension.
+ */
+function capitalValueOf(
+  amount: number,
+  {pension, automatic}: {
+    readonly pension: number; readonly automatic: number;
+  },
+  commutationFactor: number,
+): number {
+  const paid = Math.max(amount, automatic);
+  const pensionLeft = pension - (paid - automatic) / commutationFactor;
+  return VALUATION_FACTOR * pensionLeft + paid;
+}
+
+/** A lump sum as a share of the capital value, in percentage points. */
+function sharePctOf(lumpSum: number, capitalValue: number): number {
+  return capitalValue === 0 ? 0 : (lumpSum / capitalValue) * PER_CENT;
 }
 
 // ── Commutation ─────────────────────────────────────
@@ -492,7 +539,10 @@ export function commute(
   }
   const {commutationFactor} = limits;
   const nothing = moneyAt({nominal: 0, real: 0}, pension.asAt);
-  const {today, cash} = limitsIn(pension, nothing, limits);
+  const {today, cash} = limitsIn({
+    swappable: {pension, automaticLumpSum: nothing},
+    fixed: {pension: nothing, automaticLumpSum: nothing},
+  }, limits);
 
   const lumpSum = moneyAt({
     real: today.amount * fraction,
@@ -511,10 +561,10 @@ export function commute(
 // ── Cash across a whole drawing ────────────────────────
 
 /**
- * What a member takes as cash when every section is drawn together:
- * one total, because the scheme's rate is £12 for each £1 of pension
- * in every section and the limit is a quarter of the capital value of
- * everything crystallised. So nothing about the answer depends on
+ * What a member takes as cash at one drawing, across every section drawn
+ * that day: one total, because the scheme's rate is £12 for each £1 of
+ * pension in every section and the limit is a quarter of the capital value
+ * of everything crystallised. So nothing about the answer depends on
  * which section the cash comes from, and no source is modelled.
  *
  * - `automatic-only`: the 1995 Section's automatic lump sum and
@@ -539,42 +589,32 @@ export type CashChoice =
     readonly todaysMoney: number;
   };
 
-/**
- * The permitted maximum in both rulers, with an automatic lump sum
- * counted in. The allowance is a real-terms constant: the today's-money
- * reading tests it at the run date, where a caller usually states it,
- * and the cash reading tests the same cap carried to the pension's own
- * date.
- */
-function limitsIn(
-  pension: ProjectionMoney,
-  automatic: ProjectionMoney,
-  {allowance, prices, commutationFactor}: CommutationLimits,
-): {today: LumpSumLimit; cash: LumpSumLimit} {
-  return {
-    today: lumpSumLimit({
-      pension: pension.real,
-      automatic: automatic.real,
-      allowance: prices.valueAt(
-        allowance.amount, allowance.asAt, prices.asOf,
-      ),
-      commutationFactor,
-    }),
-    cash: lumpSumLimit({
-      pension: pension.nominal,
-      automatic: automatic.nominal,
-      allowance: prices.valueAt(
-        allowance.amount, allowance.asAt, pension.asAt,
-      ),
-      commutationFactor,
-    }),
-  };
+/** A pension and the automatic lump sum that comes with it, both after
+ *  their factors. */
+export interface Crystallised {
+  readonly pension: ProjectionMoney;
+  readonly automaticLumpSum: ProjectionMoney;
+}
+
+/** What one drawing crystallises, by whether the scheme lets the member
+ *  swap its pension for cash. */
+interface CrystallisedForCash {
+  readonly swappable: Crystallised;
+  /** Pension that can't be swapped, whose automatic lump sum is paid all
+   *  the same: 1995 Section service that ended before 1 April 2008 (SI
+   *  1995/300 reg E7(1), SA-134). */
+  readonly fixed: Crystallised;
 }
 
 /**
  * The cash at a drawing over the crystallised total. `lumpSum` in the
  * result is ALL the cash, the automatic lump sum included, and
  * `pensionGivenUp` is only what the cash above it cost.
+ *
+ * **Pension that can't be swapped** stays out of the swap: its automatic
+ * lump sum is paid, uses up allowance first, and the rest of the maximum
+ * is worked on the pension that can be. That order is our reading: reg E7(1)
+ * says which pension is barred, and nothing about the limits.
  *
  * On `maximum` the automatic lump sum is paid even where the Lump Sum
  * Allowance is below it, so `lumpSum` can exceed `limit.amount` there:
@@ -586,13 +626,16 @@ function limitsIn(
  * maximum, which the scheme does not pay.
  */
 export function cashAt(
-  pension: ProjectionMoney,
-  automatic: ProjectionMoney,
+  {swappable, fixed}: CrystallisedForCash,
   choice: CashChoice,
   limits: CommutationLimits,
 ): CommutationResult {
   const {commutationFactor} = limits;
-  const {today, cash} = limitsIn(pension, automatic, limits);
+  const {asAt} = swappable.pension;
+  const pension = sumMoney([swappable.pension, fixed.pension], asAt);
+  const automatic = sumMoney(
+    [swappable.automaticLumpSum, fixed.automaticLumpSum], asAt);
+  const {today, cash} = limitsIn({swappable, fixed}, limits);
   const taken = cashTaken(choice, automatic, {today, cash}, limits);
   const lumpSum = moneyAt(taken, pension.asAt);
   const pensionGivenUp = divideMoney(
@@ -603,6 +646,52 @@ export function cashAt(
     pensionGivenUp,
     residualPension: minusMoney(pension, pensionGivenUp),
     limit: {real: today, nominal: cash},
+  };
+}
+
+/**
+ * The permitted maximum in both rulers, with an automatic lump sum
+ * counted in, and the lump sum of pension that can't be swapped taken off
+ * the allowance first. The allowance is a real-terms constant: the
+ * today's-money reading tests it at the run date, where a caller usually
+ * states it, and the cash reading tests the same cap carried to the
+ * pension's own date.
+ */
+function limitsIn(
+  {swappable, fixed}: CrystallisedForCash, limits: CommutationLimits,
+): {today: LumpSumLimit; cash: LumpSumLimit} {
+  const {commutationFactor} = limits;
+  const whole = allowancesIn(swappable.pension.asAt, limits);
+  const one = (ruler: 'real' | 'nominal'): LumpSumLimit => {
+    const paidAnyway = fixed.automaticLumpSum[ruler];
+    const pension = swappable.pension[ruler];
+    const automatic = swappable.automaticLumpSum[ruler];
+    const limit = lumpSumLimit({
+      pension, automatic, commutationFactor,
+      allowance: Math.max(0, whole[ruler] - paidAnyway),
+    });
+    const amount = Math.min(whole[ruler], paidAnyway + limit.amount);
+    return {
+      amount,
+      binding: limit.binding,
+      schemeMax: paidAnyway + limit.schemeMax,
+      allowance: whole[ruler],
+      sharePct: sharePctOf(amount, capitalValueOf(amount, {
+        pension: pension + fixed.pension[ruler],
+        automatic: automatic + paidAnyway,
+      }, commutationFactor)),
+    };
+  };
+  return {today: one('real'), cash: one('nominal')};
+}
+
+/** The allowance in both rulers, for a pension starting on `asAt`. */
+function allowancesIn(
+  asAt: Date, {allowance, prices}: CommutationLimits,
+): {readonly real: number; readonly nominal: number} {
+  return {
+    real: prices.valueAt(allowance.amount, allowance.asAt, prices.asOf),
+    nominal: prices.valueAt(allowance.amount, allowance.asAt, asAt),
   };
 }
 

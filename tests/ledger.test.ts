@@ -8,15 +8,18 @@
  */
 
 import {describe, expect, it} from 'vitest';
-import {buildLedger, flatPay} from '../src/pension/ledger.js';
+import {unbrokenLedger} from './helpers.js';
+import {flatPay} from '../src/pension/earnings.js';
+import {buildLedger} from '../src/pension/ledger.js';
 import type {LedgerYear} from '../src/pension/ledger.js';
 import {createPrices} from '../src/pension/prices.js';
-import {factorProvenance} from '../src/factor-basis.js';
 import {yearlyAccrual} from '../src/pension-projection.js';
 import {
   schemeYearEnd, schemeYearEndDate, schemeYearEndFor,
 } from '../src/pension/scheme-year.js';
 import {seedFromJoinDate, seedFromStatement} from '../src/pension/seed.js';
+import {servedThroughout} from '../src/pension/served.js';
+import type {AppliedWithdrawal} from '../src/pension/withdrawals.js';
 
 const TODAY = new Date(2026, 7, 19);
 const prices = createPrices(0.02, TODAY);
@@ -28,15 +31,14 @@ const SALARY = 54_000;
  * climbs in cash. Left out, the walk uses the shared `prices`. */
 const walk = (
   through: number, exitDate: Date, assumedCpi?: number,
-) => buildLedger({
+) => unbrokenLedger({
   seed: seedFromStatement(1000, schemeYearEnd(2025)),
   payIn: flatPay(SALARY),
   exitDate,
-  retirementDate: new Date(2045, 0, 1),
+  drawnInFull: new Date(2045, 0, 1),
   prices: assumedCpi === undefined
     ? prices
     : createPrices(assumedCpi, TODAY),
-  drawingFor: () => null,
   through: schemeYearEnd(through),
 });
 
@@ -149,13 +151,12 @@ describe('the recurrence', () => {
     let rows = 0;
     for (const stated of STATED_YEARS) {
       for (const exitDate of exitsFor(stated)) {
-        const ledger = buildLedger({
+        const ledger = unbrokenLedger({
           seed: seedFromStatement(1000, schemeYearEnd(stated)),
           payIn: flatPay(SALARY),
           exitDate,
-          retirementDate: new Date(2035, 0, 1),
+          drawnInFull: new Date(2035, 0, 1),
           prices,
-          drawingFor: () => null,
           through: THROUGH,
         });
         for (const row of ledger.years) {
@@ -205,13 +206,12 @@ describe('the recurrence', () => {
     // And the estimation route, which has no stated figure for
     // an Order to act on at all. Its first row carries no
     // uplift; every row after is the assumption like the rest.
-    const fromJoin = buildLedger({
+    const fromJoin = unbrokenLedger({
       seed: seedFromJoinDate(new Date(2016, 3, 1)),
       payIn: flatPay(SALARY),
       exitDate: new Date(2030, 9, 31),
-      retirementDate: new Date(2035, 0, 1),
+      drawnInFull: new Date(2035, 0, 1),
       prices,
-      drawingFor: () => null,
       through: schemeYearEnd(2040),
     }).years;
     expect(fromJoin[0].uplift).toBeNull();
@@ -296,13 +296,12 @@ describe('phases and their rules', () => {
   it('reads a leaver of 1 to 5 April after that April\'s Order', () => {
     // Leaving 3 April 2025, the row already carries the 6 April 2025
     // uplift, so the balance it settles to is read from the 6th.
-    const ledger = buildLedger({
+    const ledger = unbrokenLedger({
       seed: seedFromStatement(1000, schemeYearEnd(2024)),
       payIn: flatPay(SALARY),
       exitDate: new Date(2025, 3, 3),
-      retirementDate: new Date(2045, 0, 1),
+      drawnInFull: new Date(2045, 0, 1),
       prices,
-      drawingFor: () => null,
       through: schemeYearEnd(2026),
     });
     const left = rowEnding(ledger.years, 2026);
@@ -359,13 +358,12 @@ describe('phases and their rules', () => {
     () => {
       // Joins 10 July 2026, leaves 31 December 2026: 5 months 22
       // days, so six months of pay and a six-month adjustment.
-      const ledger = buildLedger({
+      const ledger = unbrokenLedger({
         seed: seedFromJoinDate(new Date(2026, 6, 10)),
         payIn: flatPay(SALARY),
         exitDate: new Date(2026, 11, 31),
-        retirementDate: new Date(2045, 0, 1),
+        drawnInFull: new Date(2045, 0, 1),
         prices,
-        drawingFor: () => null,
         through: schemeYearEnd(2027),
       });
       const [year] = ledger.years;
@@ -381,13 +379,12 @@ describe('phases and their rules', () => {
       // member joining on 1 October 2024 works six complete
       // months of the year ending 31 March 2025, and their own
       // statement says so. The 1/54 divisor is untouched.
-      const ledger = buildLedger({
+      const ledger = unbrokenLedger({
         seed: seedFromJoinDate(new Date(2024, 9, 1)),
         payIn: flatPay(SALARY),
         exitDate: new Date(2040, 0, 1),
-        retirementDate: new Date(2045, 0, 1),
+        drawnInFull: new Date(2045, 0, 1),
         prices,
-        drawingFor: () => null,
         through: schemeYearEnd(2025),
       });
       const [joinYear] = ledger.years;
@@ -401,13 +398,12 @@ describe('phases and their rules', () => {
 
 describe('the seed is the only input-shaped difference', () => {
   it('starts a join-date walk at zero with no uplift', () => {
-    const ledger = buildLedger({
+    const ledger = unbrokenLedger({
       seed: seedFromJoinDate(new Date(2024, 9, 1)),
       payIn: flatPay(SALARY),
       exitDate: new Date(2040, 0, 1),
-      retirementDate: new Date(2045, 0, 1),
+      drawnInFull: new Date(2045, 0, 1),
       prices,
-      drawingFor: () => null,
       through: schemeYearEnd(2025),
     });
     const [firstYear] = ledger.years;
@@ -438,24 +434,19 @@ describe('the ledger is a read model', () => {
    *
    * Enumerated rather than sampled: one assertion on one field
    * cannot see a freeze that stops a level short. */
-  const withDrawing = () => buildLedger({
-    seed: seedFromStatement(1000, schemeYearEnd(2025)),
-    payIn: flatPay(SALARY),
-    exitDate: new Date(2030, 0, 1),
-    retirementDate: new Date(2030, 0, 1),
-    prices,
-    drawingFor: () => ({
-      on: new Date(2030, 0, 1),
-      factor: 0.9,
-      table: {kind: 'erf', provenance: factorProvenance('erf')},
-    }),
-    through: schemeYearEnd(2031),
-  });
-
   it('freezes every row against rewriting history', () => {
-    const ledger = walk(2027, new Date(2040, 0, 1));
+    // Half of it taken in the second year, as a partial retirement does.
+    const seed = seedFromStatement(1000, schemeYearEnd(2025));
+    const ledger = buildLedger({
+      seed, payIn: flatPay(SALARY), exitDate: null,
+      served: servedThroughout(seed, null), drawnInFull: null, prices,
+      withdrawals: [{countedTo: new Date(2026, 8, 30), share: 0.5}],
+      through: schemeYearEnd(2027),
+    });
     const row = ledger.years[1];
     expect(row.uplift).not.toBeNull();
+    expect(row.withdrawn).toHaveLength(1);
+    const [taken] = row.withdrawn;
     const writes: ReadonlyArray<[string, () => void]> = [
       ['the reader', () => {
         (ledger as {years: unknown}).years = [];
@@ -472,27 +463,37 @@ describe('the ledger is a read model', () => {
       ['the CPI entry the rate was read from', () => {
         (row.uplift as {from: {cpi: number}}).from.cpi = 99;
       }],
+      ['the list of what was withdrawn', () => {
+        (row.withdrawn as AppliedWithdrawal[]).push(taken);
+      }],
+      ['a withdrawal', () => {
+        (taken as {amount: number}).amount = 99;
+      }],
+      ['the leaver adjustment it was paid with', () => {
+        (taken.leaverAdjustment as {percent: number}).percent = 99;
+      }],
     ];
     for (const [what, write] of writes) {
       expect(write, what).toThrow();
     }
   });
 
-  it('freezes the drawing and the citation it carries', () => {
-    // The provenance object is the FACTOR TABLE'S own, shared by
-    // every projection in the process — so a write through one
-    // member's row would restate everyone else's source.
-    const drawn = withDrawing().years.find(
-      (r) => r.drawing !== null,
-    )?.drawing;
-    expect(drawn).toBeDefined();
-    expect(() => {
-      (drawn as {factor: number}).factor = 99;
-    }).toThrow();
-    expect(() => {
-      (drawn as {table: {provenance: {issued: string}}})
-        .table.provenance.issued = '1999-01-01';
-    }).toThrow();
+  it('names the years in payment, and moves no figure for them', () => {
+    // A deferred pension and one in payment take the same increase, and
+    // the factor is the drawing's, so the rows differ by their phase.
+    const drawnOn = (drawnInFull: Date | null) => unbrokenLedger({
+      seed: seedFromStatement(1000, schemeYearEnd(2025)),
+      payIn: flatPay(SALARY),
+      exitDate: new Date(2030, 0, 1),
+      drawnInFull,
+      prices,
+      through: schemeYearEnd(2034),
+    }).years;
+    const drawn = drawnOn(new Date(2032, 0, 1));
+    expect(drawn.slice(-4).map((row) => row.phase))
+      .toEqual(['deferred', 'inPayment', 'inPayment', 'inPayment']);
+    expect(drawn.map((row) => row.closing))
+      .toEqual(drawnOn(null).map((row) => row.closing));
   });
 
   it('holds the balance flat between steps', () => {
@@ -541,13 +542,12 @@ describe('the base case: pay held flat in today\'s money', () => {
     // year's slice either IS pay / 54 or the base case has
     // been lost.
     const todays = createPrices(0, TODAY);
-    const rows = buildLedger({
+    const rows = unbrokenLedger({
       seed: seedFromStatement(1000, schemeYearEnd(2025)),
       payIn: flatPay(SALARY),
       exitDate: new Date(2040, 0, 1),
-      retirementDate: new Date(2045, 0, 1),
+      drawnInFull: new Date(2045, 0, 1),
       prices: todays,
-      drawingFor: () => null,
       through: schemeYearEnd(2032),
     }).years.filter((row) => row.pensionableEarnings !== null);
     // Seeded at 31 March 2025, so the walk runs the 2026 to 2032
@@ -577,13 +577,12 @@ describe('the base case: pay held flat in today\'s money', () => {
     // feature, arriving by accident.
     const sliceUnder = (assumedCpi: number) => {
       const p = createPrices(assumedCpi, TODAY);
-      const row = buildLedger({
+      const row = unbrokenLedger({
         seed: seedFromStatement(1000, schemeYearEnd(2025)),
         payIn: flatPay(SALARY),
         exitDate: new Date(2040, 0, 1),
-        retirementDate: new Date(2045, 0, 1),
+        drawnInFull: new Date(2045, 0, 1),
         prices: p,
-        drawingFor: () => null,
         through: schemeYearEnd(2030),
       }).years[3];
       const end = schemeYearEndDate(row.schemeYearEnd);

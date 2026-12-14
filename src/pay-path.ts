@@ -26,21 +26,33 @@
  * past and projecting an unknown future are the same problem and the
  * same published research answers both.
  *
- * A salary sacrifice comes off here, in the one path, so the 2015
- * Section's ledger and a final-salary window read the same reduced
- * pay: see {@link Sacrifice}.
+ * A salary sacrifice comes off here, in the one path, for the 2015
+ * Section's ledger and a final-salary window alike: see {@link Sacrifice}.
+ * The two read the same reduced pay until a partial retirement cuts the
+ * member's hours. From then the ledger reads the pay received, and final pay
+ * the whole-time pay behind it, the sacrifice scaled up with it
+ * ({@link PayPath.wholeTimePay}).
  */
 import {PROMOTIONAL_SCALE_2020} from './gad/promotional-scale-2020.js';
-import {monthNumber, monthsOf, MONTHS_PER_YEAR} from './dates.js';
+import {
+  dayBefore, monthAfterLastCounted, monthNumber, monthsOf, MONTHS_PER_YEAR,
+} from './dates.js';
+import type {PaidMonths} from './dates.js';
 import {invariant, PayPathUnavailable} from './errors.js';
 import type {IsoDate, IsoMonth} from './iso-date.js';
 import {isoMonthOf, isoToDate, monthToDate} from './iso-date.js';
+import {
+  levelOn, levelOverMonths, MOST_PAY_KEPT, yearsHeldDown,
+} from './pay-cuts.js';
+import type {PayCut} from './pay-cuts.js';
 import type {Prices} from './pension/prices.js';
 import {
   schemeYearEnd, schemeYearEndDate, schemeYearEndFor, schemeYearStartDate,
 } from './pension/scheme-year.js';
 import type {SchemeYearEnd} from './pension/scheme-year.js';
 import type {PayLadder} from './scale-point.js';
+import type {ClosedSpan} from './span.js';
+import {ON_THE_LIMIT} from './values.js';
 
 /**
  * A year's pensionable pay the member gave us, in today's money, which
@@ -97,8 +109,10 @@ export interface MemberPay {
   /** The member's pay scale and where on it they are, while steps
    *  remain. Null off a stepped scale, or at its top. */
   readonly ladder: PayLadder | null;
-  /** Whether `declared` and `current` are actual pay for fewer than
-   *  full-time hours. The 2015 Section accrues on actual pay, so it prices
+  /** Whether the member worked fewer than full-time hours before any
+   *  partial retirement, so that `declared` and `current` are actual pay
+   *  for them. Hours cut by one (`retirePartially`) don't set it: the
+   *  library scales those itself. The 2015 Section accrues on actual pay, so it prices
    *  them as given; the final-salary sections need whole-time pay and
    *  pro-rated membership, which are not modelled, so `memberBenefits`
    *  refuses a part-time member who holds them. Required, so no caller can
@@ -113,7 +127,9 @@ export interface MemberPay {
    *  that scales pay does: fewer hours change the pay and leave the
    *  deductions in the months they fall in. A `declared` year cannot say
    *  this, being already after them. Empty for a member with no such
-   *  scenario; a year may not be in both. */
+   *  scenario; a year may not be in both. After a partial retirement a year
+   *  in either is read as pay for the reduced hours, so full-time pay given
+   *  for one makes final pay too high. */
   readonly statedBeforeSacrifice: readonly DeclaredPay[];
 }
 
@@ -127,13 +143,6 @@ export interface YearPay {
   readonly sacrificed: number;
 }
 
-/** A run of calendar months a member is paid for: `count` of them,
- *  starting with `from`. */
-export interface PaidMonths {
-  readonly from: IsoMonth;
-  readonly count: number;
-}
-
 /**
  * A scheme year's pay for a member paid for only some of its months,
  * as a part year's two parts, which do not scale alike: pay held as a
@@ -141,8 +150,9 @@ export interface PaidMonths {
  * only in the months it runs.
  */
 export interface PartYearPay {
-  /** The whole year's pay before any salary sacrifice; for a declared
-   *  year the figure as given, which is already after it. */
+  /** The yearly rate paid over these months, before any salary sacrifice;
+   *  for a declared year the figure as given, which is already after it.
+   *  One rate all year but in a year a partial retirement cuts the pay in. */
   readonly beforeSacrifice: number;
   /** The salary sacrifice still to take in the months paid: none in a
    *  declared year. */
@@ -154,16 +164,63 @@ export interface PartYearPay {
 export interface PayPath {
   /** A whole scheme year's pay. */
   payFor(schemeYearEnd: SchemeYearEnd): YearPay;
-  /** A scheme year's pay for the months of it a member is paid for. */
+  /** A scheme year's pay for a run of the months a member is paid for. It
+   *  doesn't refuse a sacrifice larger than the pay of those months, since
+   *  the rest of the year may cover it: `payFor` refuses one larger than the
+   *  whole year's. */
   payForMonths(schemeYearEnd: SchemeYearEnd, paid: PaidMonths): PartYearPay;
   /** A whole scheme year's pay before any salary sacrifice: a declared
    *  year's figure with that year's listed deductions added back. */
   payBeforeSacrifice(schemeYearEnd: SchemeYearEnd): number;
   /** The salary sacrifice listed for a run of months, which may cross
-   *  scheme years, as a final-salary year measured from a leaving date
-   *  does. Read against `payBeforeSacrifice`, so a declared year counts
-   *  its deductions on both sides. */
+   *  scheme years. Read against `payBeforeSacrifice`, so a declared year
+   *  counts its deductions on both sides. */
   sacrificedOver(paid: PaidMonths): number;
+  /**
+   * What a final-salary section reads over some days of a scheme year: the
+   * pay received, less any salary sacrifice, scaled up by the hours kept
+   * after a partial retirement. Its two parts are kept apart, since pay is
+   * even across a year and deductions fall by month: `beforeSacrifice` is
+   * the yearly rate, and `sacrificed` what came off in the months mostly
+   * inside those days. A declared year counts its deductions in both.
+   *
+   * Final pay is whole-time pay: what "would have been paid in respect of a
+   * single comparable whole-time employment" (SI 1995/300 reg R5(4),
+   * SA-134), or for the job "if it had been a whole-time employment" (SI
+   * 2008/653 reg 2.A.13(2), SA-135), at "the same rate of pay per hour"
+   * (2.A.13(3)). NHSBSA works it as the pay received times whole-time hours
+   * over the hours worked ("Notional Whole Time Total Pensionable Pay",
+   * SA-168), and pay received is already after a sacrifice (KA-04372,
+   * SA-71). So the sacrifice is scaled up too: £600 a year given up on four
+   * fifths of the hours is £750 off whole-time pay. No official example has
+   * both, so that they scale together is our reading.
+   */
+  wholeTimePay(
+    schemeYearEnd: SchemeYearEnd, over: ClosedSpan,
+  ): Omit<PartYearPay, 'basis'>;
+}
+
+/** A year's pay, and what it rests on. */
+interface PaidYear {
+  readonly pay: number;
+  readonly basis: PayBasis;
+}
+
+/** Every year's pay before any sacrifice but the declared ones, which are
+ *  after it. */
+interface WorkedPay {
+  /** The years the caller set (`MemberPay.statedBeforeSacrifice`). */
+  readonly stated: ReadonlyMap<SchemeYearEnd, number>;
+  /** Any year worked out from current pay, with no cut. */
+  readonly fromCurrent: (schemeYearEnd: SchemeYearEnd) => PaidYear;
+}
+
+/** What a path is read from. */
+interface PathParts {
+  readonly declared: ReadonlyMap<SchemeYearEnd, number>;
+  readonly worked: WorkedPay;
+  readonly sacrificedOver: PayPath['sacrificedOver'];
+  readonly cuts: readonly PayCut[];
 }
 
 /** What a year's pay rests on: see the module header. */
@@ -185,9 +242,9 @@ const NON_MANUAL_COLUMNS = 2;
  * no current pay, and RangeError for a declaration that cannot be
  * true: a year declared twice or given both ways, or a sacrifice that
  * is not an amount or ends before it starts; and, when that year is
- * read, for a sacrifice larger than the pay it comes off. On a published-history
- * series, reading a deduction from before the first Revaluation Order
- * throws, since no Order prices that year's cash.
+ * read whole, for a sacrifice larger than its pay. On a
+ * published-history series, reading a deduction from before the first
+ * Revaluation Order throws, since no Order prices that year's cash.
  *
  * `cashPrices` is the run's cash series. A sacrifice is fixed in cash
  * and the path is in today's money, so each year's deductions are
@@ -201,52 +258,46 @@ export function buildPayPath(
   pay: MemberPay,
   cashPrices: Prices,
 ): PayPath {
+  return payPathWithCuts(dateOfBirth, pay, cashPrices, []);
+}
+
+/**
+ * The same path with the hours a member gives up to retire partially, in
+ * date order. A cut changes pay from its day, and the cut year is paid at
+ * two rates. Whole-time pay doesn't change with it, but for a salary
+ * sacrifice (`PayPath.wholeTimePay`).
+ *
+ * - **Current pay is pay on the day it is as at**, so where that day is
+ *   after a cut, pay before the cut is worked back up from it.
+ * - **A year's pay the caller stated is what the member was paid in it.**
+ *   No cut is taken off it: in the cut year it is split between the two
+ *   rates. A stated year that starts in the 12 months the cut has to last is
+ *   refused above 90% of what the path would have given, since the scheme then
+ *   stops the pension (SI 1995/300 reg E5B, SA-134; SI 2015/94 reg 86,
+ *   SA-136). "Annual NHS pay awards and contractual pay increases you receive
+ *   as you move through your pay band or pay scales don't count towards this"
+ *   (NHSBSA, partial retirement factsheet V8, SA-147), so no worked-out year
+ *   is tested. With no stated year, no change of contract is our assumption.
+ */
+export function payPathWithCuts(
+  dateOfBirth: IsoDate,
+  pay: MemberPay,
+  cashPrices: Prices,
+  cuts: readonly PayCut[],
+): PayPath {
   refuseNoCurrentPay(pay.current);
   const declared = declaredByYear(pay.declared);
   refuseYearGivenBothWays(pay.statedBeforeSacrifice, declared);
-  const worked = workedPay(dateOfBirth, pay);
+  const worked = workedPay(dateOfBirth, {
+    ...pay, current: uncut(pay.current, cuts),
+  });
   const sacrificedOver = sacrificeReader(
     checkedSacrifices(pay.sacrifices), cashPrices,
   );
-
-  /** Every read of a worked year's pay comes through here, so each refuses
-   *  a sacrifice larger than the pay of the months it reads. A declared
-   *  figure is returned as given, already after its deductions. */
-  const payForMonths = (
-    schemeYearEnd: SchemeYearEnd, paid: PaidMonths,
-  ): PartYearPay => {
-    const given = declared.get(schemeYearEnd);
-    if (given !== undefined) {
-      return {beforeSacrifice: given, sacrificed: 0, basis: PAY_BASES.declared};
-    }
-    const {pay: before, basis} = worked(schemeYearEnd);
-    const sacrificed = sacrificedOver(paid);
-    refuseSacrificeOverPay(
-      schemeYearEnd, sacrificed, before * paid.count / MONTHS_PER_YEAR,
-    );
-    return {beforeSacrifice: before, sacrificed, basis};
-  };
-
-  return {
-    payFor(schemeYearEnd: SchemeYearEnd): YearPay {
-      const whole = payForMonths(schemeYearEnd, wholeYear(schemeYearEnd));
-      return {
-        pay: whole.beforeSacrifice - whole.sacrificed,
-        basis: whole.basis,
-        sacrificed: whole.sacrificed,
-      };
-    },
-    payForMonths,
-    payBeforeSacrifice(schemeYearEnd: SchemeYearEnd): number {
-      const months = wholeYear(schemeYearEnd);
-      const {beforeSacrifice} = payForMonths(schemeYearEnd, months);
-      // A declared figure is already after its deductions.
-      return declared.has(schemeYearEnd)
-        ? beforeSacrifice + sacrificedOver(months)
-        : beforeSacrifice;
-    },
-    sacrificedOver,
-  };
+  const parts: PathParts = {declared, worked, sacrificedOver, cuts};
+  const path = pathOver(parts);
+  refuseClimbingBack(parts, path);
+  return path;
 }
 
 /**
@@ -277,6 +328,130 @@ export function promotionalIndex(age: number): number {
   return blend(lo) + (blend(hi) - blend(lo)) * through;
 }
 
+/** A year's yearly rate of pay at a level, before the sacrifices still to
+ *  take. */
+function paidAt(
+  {declared, worked, cuts}: PathParts, year: SchemeYearEnd, level: number,
+): PaidYear {
+  const given = declared.get(year) ?? worked.stated.get(year);
+  if (given === undefined) {
+    const {pay, basis} = worked.fromCurrent(year);
+    return {pay: pay * level, basis};
+  }
+  return {
+    pay: shareOfStated(
+      given, level, levelOverMonths(cuts, wholeYear(year))),
+    basis: PAY_BASES.declared,
+  };
+}
+
+/** The reads of a path over its parts. */
+function pathOver(parts: PathParts): PayPath {
+  const {declared, sacrificedOver, cuts} = parts;
+
+  /** A declared figure is already after its deductions. */
+  const payForMonths = (
+    schemeYearEnd: SchemeYearEnd, paid: PaidMonths,
+  ): PartYearPay => {
+    const {pay: beforeSacrifice, basis} = paidAt(
+      parts, schemeYearEnd, levelOverMonths(cuts, paid));
+    const sacrificed = declared.has(schemeYearEnd) ? 0 : sacrificedOver(paid);
+    return {beforeSacrifice, sacrificed, basis};
+  };
+
+  /** A whole year's pay, refused where it can't cover its sacrifice. */
+  const payForYear = (schemeYearEnd: SchemeYearEnd): PartYearPay => {
+    const whole = payForMonths(schemeYearEnd, wholeYear(schemeYearEnd));
+    refuseSacrificeOverPay(schemeYearEnd, whole, MONTHS_PER_YEAR);
+    return whole;
+  };
+
+  const payBeforeSacrifice = (schemeYearEnd: SchemeYearEnd): number => {
+    const before = payForYear(schemeYearEnd).beforeSacrifice;
+    // A declared figure is already after its deductions.
+    return declared.has(schemeYearEnd)
+      ? before + sacrificedOver(wholeYear(schemeYearEnd))
+      : before;
+  };
+
+  return {
+    payFor(schemeYearEnd: SchemeYearEnd): YearPay {
+      const whole = payForYear(schemeYearEnd);
+      return {
+        pay: whole.beforeSacrifice - whole.sacrificed,
+        basis: whole.basis,
+        sacrificed: whole.sacrificed,
+      };
+    },
+    payForMonths,
+    payBeforeSacrifice,
+    sacrificedOver,
+    // One job at one rate has one whole-time rate all year, cut or not.
+    wholeTimePay: (schemeYearEnd, over) => ({
+      beforeSacrifice: payBeforeSacrifice(schemeYearEnd)
+        / levelOverMonths(cuts, wholeYear(schemeYearEnd)),
+      sacrificed: wholeTimeSacrifice(parts, over),
+    }),
+  };
+}
+
+/** The salary sacrifice of every month mostly inside `over`, each scaled up
+ *  by the hours kept in it. */
+function wholeTimeSacrifice(
+  {sacrificedOver, cuts}: PathParts, over: ClosedSpan,
+): number {
+  const opens = monthAfterLastCounted(dayBefore(isoToDate(over.from)));
+  const closes = monthAfterLastCounted(isoToDate(over.to));
+  const months = monthsOf(
+    isoMonthOf(opens), monthNumber(closes) - monthNumber(opens));
+  return months.reduce((sum, month) => {
+    const one = {from: isoMonthOf(month), count: 1};
+    return sum + sacrificedOver(one) / levelOverMonths(cuts, one);
+  }, 0);
+}
+
+/** Current pay as it would be with no cut at all. */
+function uncut(
+  current: MemberPay['current'], cuts: readonly PayCut[],
+): MemberPay['current'] {
+  const level = levelOn(cuts, isoToDate(current.asAt));
+  return {...current, todaysMoney: current.todaysMoney / level};
+}
+
+/** The yearly rate a stated year paid over a part of it: the figure itself,
+ *  but in a year with a cut, where the two rates have to add up to it. That
+ *  split is an estimate, even on each side of the cut: NHSBSA uses the pay
+ *  actually paid "from 1 April up to the day before the payable date"
+ *  (Employing Authority guidance, SA-159). */
+function shareOfStated(
+  stated: number, level: number, yearLevel: number,
+): number {
+  return level === yearLevel ? stated : stated * level / yearLevel;
+}
+
+/** Refuse a stated year that takes pay back above 90% of what it was while
+ *  a cut has to last. Both sides are before any salary sacrifice, which the
+ *  regulations leave out ("disregarding any increase in pensionable pay
+ *  resulting from the member leaving a salary sacrifice arrangement"). */
+function refuseClimbingBack(
+  {cuts, declared, worked}: PathParts, path: PayPath,
+): void {
+  for (const cut of cuts) {
+    const statedYears = yearsHeldDown(cut)
+      .filter((year) => declared.has(year) || worked.stated.has(year));
+    for (const year of statedYears) {
+      const stated = path.payBeforeSacrifice(year);
+      const most = MOST_PAY_KEPT * cut.before * worked.fromCurrent(year).pay;
+      if (stated > most * (1 + ON_THE_LIMIT)) {
+        throw new RangeError(
+          `pay path: ${year} stated as ${stated}, over the ${most} that `
+            + 'keeps a partial retirement pension paid',
+        );
+      }
+    }
+  }
+}
+
 /**
  * Whether `figure` is a pay figure: finite and not negative. Nought is one,
  * now or in a past year: a member paid nothing, as on unpaid leave, accrues
@@ -296,12 +471,14 @@ function refuseNoCurrentPay(current: MemberPay['current']): void {
   }
 }
 
-/** Refuse a sacrifice larger than the pay it comes off: `sacrificed` of
- *  the `paidFor` a member is paid for the months read, both in today's
- *  money. */
-function refuseSacrificeOverPay(
-  schemeYearEnd: SchemeYearEnd, sacrificed: number, paidFor: number,
+/** Refuse a sacrifice larger than the pay it comes off, over every month a
+ *  scheme year is paid for and no fewer: a run of a few of them can hold
+ *  more deductions than its pay covers, where pay was cut in the year. */
+export function refuseSacrificeOverPay(
+  schemeYearEnd: SchemeYearEnd,
+  {beforeSacrifice, sacrificed}: Omit<PartYearPay, 'basis'>, months: number,
 ): void {
+  const paidFor = beforeSacrifice * months / MONTHS_PER_YEAR;
   if (sacrificed > paidFor) {
     throw new RangeError(
       `pay path: ${schemeYearEnd} sacrifices ${sacrificed} of `
@@ -349,11 +526,18 @@ function declaredByYear(
  * A year's pay before any sacrifice, for every year the member did not
  * declare: their current pay, and each other year worked out from it.
  */
-function workedPay(
+function workedPay(dateOfBirth: IsoDate, pay: MemberPay): WorkedPay {
+  return {
+    stated: declaredByYear(pay.statedBeforeSacrifice),
+    fromCurrent: payFromCurrent(dateOfBirth, pay),
+  };
+}
+
+/** Each year's pay worked out from current pay alone. */
+function payFromCurrent(
   dateOfBirth: IsoDate, pay: MemberPay,
-): (schemeYearEnd: SchemeYearEnd) => {pay: number; basis: PayBasis} {
+): WorkedPay['fromCurrent'] {
   const {current} = pay;
-  const stated = declaredByYear(pay.statedBeforeSacrifice);
   /** The age whose birthday falls in a scheme year: the years since
    *  the scheme year the member was born in. */
   const bornIn = schemeYearEndFor(isoToDate(dateOfBirth));
@@ -370,8 +554,6 @@ function workedPay(
     ?? {from: currentYear, pay: current.todaysMoney};
 
   return (schemeYearEnd) => {
-    const set = stated.get(schemeYearEnd);
-    if (set !== undefined) return {pay: set, basis: PAY_BASES.declared};
     if (schemeYearEnd === currentYear) {
       return {pay: current.todaysMoney, basis: PAY_BASES.declared};
     }

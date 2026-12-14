@@ -188,13 +188,14 @@ These are the scheme's published record. Which projection reads them — a cash 
 
 ## Member benefits (`member/benefits.ts`)
 
-A member's benefits across every section they hold — the 1995 or 2008 Section, and the 2015 Section, with the McCloud remedy window where they have one. Built once from what the member told us, then asked once per set of retirement choices. The sections themselves are internal; how each values its service, and the rules over the whole set, are in [`how-it-works.md`](how-it-works.md#a-members-benefits-across-sections).
+A member's benefits across every section they hold (the 1995, 2008 and 2015 Sections), with the McCloud remedy window where they have one. Built once from what the member told us, then given what happens next, one event at a time. The sections themselves are internal; how each values its service, and the rules over the whole set, are in [`how-it-works.md`](how-it-works.md#a-members-benefits-across-sections).
 
 | Export               | Description                                    |
 | -------------------- | ---------------------------------------------- |
-| `memberBenefits`     | Build a member's benefits; `now()` for today, |
-|                      | `at(choices)` for one drawing, refused unless  |
-|                      | `mayDrawOn(drawing)`                           |
+| `memberBenefits`     | Build a member's benefits: what they hold, and |
+|                      | methods for what happens next                  |
+| `between`            | A `Span` from one day to another, or to null   |
+|                      | while it's still going                         |
 | `SECTIONS`           | The three section ids                          |
 | `REMEDY_BASES`       | The remedy elections: none, legacy, 2015 basis |
 | `PAST_YEARS`         | The cash ruler's past years: assumed, or the   |
@@ -212,14 +213,34 @@ A member's benefits across every section they hold — the 1995 or 2008 Section,
 |                      | lump sum, or 2015 additional pension           |
 | `factor2015`         | The 2015 Section factor for a benefit drawn on |
 |                      | a date, early or late                          |
-| `firstYearOver`      | The first tax year a member's input runs over the standard Annual Allowance of the tax year today falls in, on any option compared, or null (an estimate: [`how-it-works.md`](how-it-works.md#the-annual-allowance-an-estimate)) |
+| `firstYearOver`      | An `AllowanceOutlook`, an [estimate](how-it-works.md#the-annual-allowance-an-estimate). `firstOver` is the first tax year a member's input runs over the standard Annual Allowance of the tax year today falls in, on any option compared, or null. `roughFrom` is the first year whose input is rough, or null |
 | `ALLOWANCE_STATUS`   | A reading's status: over or clear |
 
-`pensionInputPeriod(taxYearEnd, {leaving, remedy}, assumedCpi)` gives one tax year's input as paye-calc's `PensionInputPeriod`. The year is paye-calc's `TaxYearEnd`, from its `taxYearEndFor(date)`, and the leaving and the `RemedyElection` are `RetirementChoices`' own, as `at()` takes them; how each arrangement is valued is in [`how-it-works.md`](how-it-works.md#a-years-pension-input).
+**What a member does next** is a method on `MemberBenefits`, and each gives new benefits and changes nothing it was called on. Which can follow which is in [`how-it-works.md`](how-it-works.md#what-happens-next).
 
-**Types:** `AllowanceInput`, `AllowanceReading`, `AllowanceStatus`, `AllowanceYear`, `Member`, `StatementBalance` (a 2015 Section balance off an Annual Benefit Statement, at a scheme year's 31 March), `DeclaredPeriod`, `DeclaredPay`, `MemberPay`, `Sacrifice` (a salary sacrifice, dated by the month; [the rule](how-it-works.md#a-salary-sacrifice-comes-off-pensionable-pay)), `Assumptions`, `RetirementChoices`, `RemedyElection`, `CashChoice`, `MemberBenefits`, `PastYears`, `LegacyRules`, `Position`, `Section2015Walk`, `RulerLedgers`, `Award`, `Factored`, `Holdings`, `ServicePeriod`, `SectionId`, `LegacySectionId`, `FactorOutcome`, `Applies2015`, `PayMeasure`, `RemedyBasis`
+| Method | What it does |
+| --- | --- |
+| `chooseMcCloud(basis)` | Says which rules the remedy window counts on, once, before a draw or a pension input. Anything that happens before 1 April 2022 has to come first |
+| `leave(on)` | Leaves all NHS work; `on` is the last day |
+| `optOut(on)` | Stops building and keeps working; `on` is the last day |
+| `rejoin(on)` | Starts building again, in the 2015 Section; `on` is the first day, from 1 April 2015 on |
+| `draw(on, {sections, cash})` | Takes everything held in the sections named, and returns a `Drawn` |
+| `retirePartially(on, {share, hoursKept, cash})` | Takes a share of everything, legacy first, and works on for fewer hours from that day, which are [taken to last](how-it-works.md#fewer-hours); returns a `Drawn` ([the rules](how-it-works.md#partial-retirement)) |
 
-An `Award` carries its pension and its automatic lump sum each as a `Factored`: the figure before its own factor (`beforeFactor`), after it (`after`), and the factor itself (`factor`, null on a lump sum the rules do not pay); the factors are in [`how-it-works.md`](how-it-works.md#a-members-benefits-across-sections). A `Position` carries the 2015 Section's own walk, a `Section2015Walk`, under `section2015`: `ledgers` (a `RulerLedgers`: the walk in cash and in today's money, the same objects as the award's own `ledgers`), `estimatedHistory` (the years before a statement) and `curve`; each type is in [*Pension ledger*](#pension-ledger-pension). `MemberBenefits.elections` lists the McCloud elections the member is compared on, each one `at()` accepts: both bases for a remedy member, `none` otherwise.
+`now()` is what they hold today. `pensionInputPeriod(taxYearEnd, assumedCpi)` gives one tax year's input as paye-calc's `PensionInputPeriod`, and the year is paye-calc's `TaxYearEnd`, from its `taxYearEndFor(date)`; how each arrangement is valued is in [`how-it-works.md`](how-it-works.md#a-years-pension-input).
+
+**Types:** `AllowanceInput`, `AllowanceOutlook` (what `firstYearOver` returns), `AllowanceReading`, `AllowanceStatus`, `AllowanceYear`, `Member`, `StatementBalance` (a 2015 Section balance off an Annual Benefit Statement, at a scheme year's 31 March), `Membership` (time in one section, as the member declares it: the section and a `Span`; [what a gap between two does](how-it-works.md#gaps-in-service)), `Span` (a run of days, both ends included, its end null while it's still going), `ClosedSpan` (one that has ended), `FinalSalaryRun` (membership, the final pay it was priced on and how that was measured; [why an award can have several](how-it-works.md#final-pay-across-a-gap)), `DeclaredPay`, `MemberPay`, `Sacrifice` (a salary sacrifice, dated by the month; [the rule](how-it-works.md#a-salary-sacrifice-comes-off-pensionable-pay)), `Assumptions`, `CashChoice`, `MemberBenefits`, `McCloudBasis` (a `RemedyBasis` a remedy member chooses between), `Taking` (what a draw takes: the sections, and the cash), `PartialTaking` (what a partial retirement takes: the share of everything, the hours kept and the cash), `Drawn` (one draw: the pension, the cash, the benefits after it and the working), `PastYears`, `LegacyRules`, `Section2015Walk`, `RulerLedgers`, `Award`, `Factored`, `Holdings`, `ServicePeriod`, `SectionId`, `LegacySectionId`, `FactorOutcome`, `Applies2015`, `PayMeasure`, `RemedyBasis`
+
+An `Award` carries its pension and its automatic lump sum each as a `Factored`: the figure before its own factor (`beforeFactor`), after it (`after`), and the factor itself (`factor`, null on a lump sum the rules do not pay); the factors are in [`how-it-works.md`](how-it-works.md#a-members-benefits-across-sections). A `Drawn` carries the 2015 Section's own walk, a `Section2015Walk`, under `section2015` where the draw took it in full, and `MemberBenefits` carries it until then, less what a partial retirement took; it's the current pot's where a member has [two](how-it-works.md#the-2015-section-across-a-gap), and null where they have none. A `Section2015Walk` holds `ledgers` (a `RulerLedgers`: the walk in cash and in today's money, the same objects as the award's own `ledgers`), `estimatedHistory` (the years before a statement) and `curve`; each type is in [*Pension ledger*](#pension-ledger-pension).
+
+`remedyWindow`, beside `section2015` on both, is the [McCloud years on 2015 rules](how-it-works.md#the-mccloud-years-on-2015-rules), a `Section2015Walk` too. Add it to `section2015` for the whole 2015 pension of a member on those rules.
+
+A `MemberBenefits` also says:
+
+- `legacy`: the rules of each legacy section the member holds, a `LegacyRules` each, and empty for a 2015 Section member.
+- `elections`: the McCloud options there are to choose between, and empty where there's no choice or it's made.
+- `allowanceLeft`: the Lump Sum Allowance no draw has used.
+- `inputRoughFrom`: the first tax year whose pension input is [rough](how-it-works.md#the-annual-allowance-an-estimate), or null.
 
 ## Pay path (`pay-path.ts`)
 
@@ -235,7 +256,7 @@ GAD's promotional pay index from the 2020 valuation, which builds a member's pay
 
 **Types:** `PayPath`, `YearPay` (a year's pay after any salary sacrifice, and what came off it), `PayBasis`, `PaidMonths` (a run of calendar months a member is paid for, from an `IsoMonth`), `PartYearPay` (a part year's pay before sacrifice and the sacrifice taken in its months; [the rule](how-it-works.md#a-salary-sacrifice-comes-off-pensionable-pay))
 
-A path belongs to the cash series it is built on, the third argument to `buildPayPath`: a salary sacrifice is fixed in cash, so its value in today's money depends on that series. Besides a year's pay, a path answers for a part year, for a year's pay before any sacrifice, and for the sacrifice in a run of months ([the rule](how-it-works.md#a-salary-sacrifice-comes-off-pensionable-pay)).
+A path belongs to the cash series it is built on, the third argument to `buildPayPath`: a salary sacrifice is fixed in cash, so its value in today's money depends on that series. Besides a year's pay, a path answers for a part year, for a year's pay before any sacrifice, and for the sacrifice in a run of months ([the rule](how-it-works.md#a-salary-sacrifice-comes-off-pensionable-pay)). `wholeTimePay` answers for what a final-salary section reads, which a partial retirement's [cut in hours](how-it-works.md#fewer-hours) doesn't lower.
 
 ## Retirement factors (`factor-basis.ts`)
 
@@ -274,7 +295,7 @@ The result carries the `Prices` the run used. Convert an EXTERNAL figure into th
 
 Exchanging annual pension for a tax-free lump sum, and the caps on it. A choice taken AT retirement, on a pension the projection has already produced — nothing in the projection calls into it.
 
-The permitted maximum is the **lower of two limbs**, and both are statutory: the 25%-of-capital-value rule, and the Lump Sum Allowance. The scheme's only contribution here is the 12:1 rate. Which one binds, and why the allowance is applied to the today's-money figure, is in [`how-it-works.md`](how-it-works.md#the-two-caps-on-tax-free-cash).
+The law takes the lowest of three limits, and the library applies two: the 25%-of-capital-value rule, and the Lump Sum Allowance. The third, the lump sum and death benefit allowance, is larger than the Lump Sum Allowance and never binds on what is modelled here. The scheme's only contribution here is the 12:1 rate. Which one binds, and why the allowance is applied to the today's-money figure, is in [`how-it-works.md`](how-it-works.md#the-two-caps-on-tax-free-cash).
 
 | Export               | Description                                    |
 | -------------------- | ---------------------------------------------- |
@@ -287,10 +308,12 @@ The permitted maximum is the **lower of two limbs**, and both are statutory: the
 |                      | take tax free                                  |
 | `VALUATION_FACTOR`   | 20 — capital value is 20 × annual pension      |
 | `LUMP_SUM_ALLOWANCE` | 268275 — the absolute cap, frozen in law       |
+| `LUMP_SUM_AND_DEATH_BENEFIT_ALLOWANCE` | 1073100. It caps no lump sum here: 0.05% of it is the least pension a partial retirement can take from |
 | `LUMP_SUM_CAPS`      | The two limbs, as typed keys                   |
-| `nhsCommutationLimits` | The NHS binding of `CommutationLimits` —     |
-|                      | the scheme's rate with the statutory           |
-|                      | allowance, dated at the run's own anchor       |
+| `nhsCommutationLimits` | The NHS binding of `CommutationLimits`: the  |
+|                      | scheme's rate with the allowance left          |
+| `standardLumpSumAllowance` | The whole Lump Sum Allowance, dated at   |
+|                      | the run's own anchor                           |
 
 **Types:** `CommutationResult`, `CommutationLimits`, `LumpSumLimit`, `LumpSumLimits`, `LumpSumCap`, `DatedAmount`
 
@@ -298,7 +321,7 @@ The permitted maximum is the **lower of two limbs**, and both are statutory: the
 
 `commute` takes a `ProjectionMoney`, not a bare number, so the ruler travels with the money: the allowance is a cash amount tested on a date, and a dateless figure cannot say which ruler it is in. Every field of `CommutationLimits` is **required** — each selects which answer you get, so a default would return a plausible-but-wrong figure to a caller who omitted it.
 
-An NHS caller should not assemble that record by hand. Call `nhsCommutationLimits(result.prices)`: required fields stop one being omitted, but nothing stops several call sites each pairing the constants their own way, and the allowance has to be dated at the anchor of the very prices that will convert it.
+An NHS caller should not assemble that record by hand. Call `nhsCommutationLimits(result.prices, standardLumpSumAllowance(result.prices))`, or pass `MemberBenefits.allowanceLeft` where an earlier draw used some: required fields stop one being omitted, but nothing stops several call sites each pairing the constants their own way, and the allowance has to be dated at the anchor of the very prices that will convert it.
 
 The result carries **two** `LumpSumLimit`s, one per ruler, not a single "which cap bound" flag. The rulers can genuinely disagree: `real` is the model run at zero CPI while the allowance is carried forward at CPI, so around the crossover the allowance binds in today's money while the scheme limb still binds in cash. Show the limit belonging to the ruler on screen.
 
@@ -334,7 +357,7 @@ The workings behind `projectPension`. Additive: nothing above changes, and a con
 | `schemeYearEndDate`  | 31 March closing a scheme year                 |
 | `isSchemeYearEnd`    | Whether a date is a 31 March, the close of a scheme year |
 
-**Types:** `MemberLedger`, `LedgerYear`, `LedgerRequest`, `LedgerSeed`, `SeedBasis`, `SchemeYearEnd` (a scheme year by the year its 31 March falls in; [why branded](how-it-works.md#definitions-and-key-dates)), `AppliedUplift`, `AppliedDrawing`, `AppliedLeaverAdjustment` (the leaver index adjustment on a leaving row), `UpliftSource`, `MemberPhase`, `Prices`, `CpiEntry`, `CpiSource`, `EstimatedHistory`
+**Types:** `MemberLedger`, `LedgerYear`, `LedgerRequest` (it takes each spell of service, and the last day of the last one, or null while the member is still building; [what a gap does](how-it-works.md#the-2015-section-across-a-gap)), `Withdrawal` (a share of the pot a [partial retirement](how-it-works.md#partial-retirement) takes, and the day it counts pay to), `AppliedWithdrawal` (the same on a year's row, with the amount it took), `LedgerSeed`, `SeedBasis`, `SchemeYearEnd` (a scheme year by the year its 31 March falls in; [why branded](how-it-works.md#definitions-and-key-dates)), `AppliedUplift`, `AppliedDrawing`, `AppliedLeaverAdjustment` (the leaver index adjustment on a leaving row, or on a withdrawal), `UpliftSource`, `MemberPhase`, `Prices`, `CpiEntry`, `CpiSource`, `EstimatedHistory`
 
 The rules this walk implements — what a scheme year is, how the leaving year is counted, why there are two runs rather than a deflator, and which assumptions are declared — are in [`how-it-works.md`](how-it-works.md). This file stays the reference: names, and what each one means.
 
@@ -523,11 +546,11 @@ All data lookups fail loud rather than defaulting:
 | `PayPathUnavailable`         | No current pay to build a pay path from |
 | `AdditionalPensionUnavailable` | An additional pension purchase the tables do not price or the rules forbid; `code` says which |
 | `ADDITIONAL_PENSION_REFUSALS` | The codes `AdditionalPensionUnavailable` carries |
-| `BenefitNotModelled`         | Service or a drawing the library names but has not modelled: a break, both legacy sections, a pre-rollback statement for a remedy member, an early legacy drawing from preserved benefits |
-| `BeforeStatement`            | A read or a leaving [before a member's statement](how-it-works.md#where-the-2015-sections-ledger-starts), where no balance exists |
+| `BenefitNotModelled`         | Service or a drawing the library names but has not modelled; `code` says which, one of `NOT_MODELLED` |
+| `BeforeStatement`            | A read [before a member's statement](how-it-works.md#where-the-2015-sections-ledger-starts), where no balance exists |
 | `isBeforeStatement`          | Whether a date falls before the first one a statement answers (`statementAnswersFrom`), so a caller checks its dates by the library's own boundary |
-| `STATEMENT_READS`            | The reads `BeforeStatement` refuses: a leaving, a balance, a year's close |
-| `NOT_MODELLED`               | The codes `BenefitNotModelled` carries |
+| `STATEMENT_READS`            | The reads `BeforeStatement` refuses: a balance, a year's close |
+| `NOT_MODELLED`               | The codes `BenefitNotModelled` carries, each with what it refuses in [how-it-works.md](how-it-works.md#scope) |
 
 **Types:** `NotModelled`, `StatementRead`, `AdditionalPensionRefusal`
 

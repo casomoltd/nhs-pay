@@ -15,6 +15,7 @@ import {
 } from '../src/index.js';
 import type {Member} from '../src/index.js';
 import {allowanceReading} from '../src/member/annual-allowance.js';
+import {spanOf} from './helpers.js';
 
 /** The day every reading is taken on; its tax year sets the allowance. */
 const TODAY = new Date(2026, 8, 23);
@@ -72,8 +73,7 @@ describe('firstYearOver', () => {
   /** A 2015 Section member on `pay`, still in service. */
   const memberOn = (pay: number): Member => ({
     dateOfBirth: isoDate('1980-06-15'),
-    service: [{section: SECTIONS.s2015, joined: isoDate('2016-04-01'),
-      left: null}],
+    service: [{section: SECTIONS.s2015, span: spanOf('2016-04-01', null)}],
     pay: {
       declared: [], current: {todaysMoney: pay, asAt: isoDateOf(TODAY)},
       ladder: null, partTime: false,
@@ -81,13 +81,17 @@ describe('firstYearOver', () => {
     },
     statement: null,
   });
-  const read = (member: Member, leaving: Date, contributions = 0) =>
-    firstYearOver({
-      benefits: memberBenefits(member, {
-        assumedCpi: TODAYS_MONEY_CPI, pastYears: PAST_YEARS.assumed,
-      }, TODAY),
-      today: TODAY, leaving, contributions,
-    });
+  const read = (member: Member, leaving: Date, contributions = 0) => {
+    const benefits = memberBenefits(member, {
+      assumedCpi: TODAYS_MONEY_CPI, pastYears: PAST_YEARS.assumed,
+    }, TODAY).leave(isoDateOf(leaving));
+    const [first, ...rest] = benefits.elections
+      .map((basis) => benefits.chooseMcCloud(basis));
+    return firstYearOver({
+      benefits: benefits.remedy ? [first, ...rest] : [benefits],
+      today: TODAY, contributions,
+    }).firstOver;
+  };
   const over = (pay: number, leaving: Date, contributions = 0) =>
     read(memberOn(pay), leaving, contributions);
   const LEAVING = new Date(2046, 5, 15);
@@ -121,9 +125,8 @@ describe('firstYearOver', () => {
     const member: Member = {
       dateOfBirth: isoDate('1975-06-15'),
       service: [
-        {section: SECTIONS.s1995, joined: isoDate('2004-04-01'),
-          left: isoDate('2022-03-31')},
-        {section: SECTIONS.s2015, joined: isoDate('2022-04-01'), left: null},
+        {section: SECTIONS.s1995, span: spanOf('2004-04-01', '2022-03-31')},
+        {section: SECTIONS.s2015, span: spanOf('2022-04-01', null)},
       ],
       pay: {
         declared: [2024, 2025, 2026].map((year) =>

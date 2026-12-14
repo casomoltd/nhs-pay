@@ -128,7 +128,7 @@ console.log(consultant.source.reference); // the circular it came from
 
 ```ts
 import {
-  PAST_YEARS, SECTIONS, isoDate, memberBenefits,
+  PAST_YEARS, SECTIONS, between, isoDate, memberBenefits,
 } from '@casomoltd/nhs-pay';
 import {definedBenefitInput, taxYearEnd} from '@casomoltd/paye-calc';
 
@@ -138,10 +138,10 @@ const benefits = memberBenefits(
   {
     dateOfBirth: isoDate('1979-01-01'),
     service: [
-      {section: SECTIONS.s1995, joined: isoDate('2004-04-01'),
-        left: isoDate('2022-03-31')},
-      {section: SECTIONS.s2015, joined: isoDate('2022-04-01'),
-        left: null},
+      {section: SECTIONS.s1995,
+        span: between(isoDate('2004-04-01'), isoDate('2022-03-31'))},
+      {section: SECTIONS.s2015,
+        span: between(isoDate('2022-04-01'), null)}, // still in
     ],
     pay: {
       declared: [],
@@ -160,31 +160,45 @@ const benefits = memberBenefits(
 benefits.remedy;  // true: in service by 31 March 2012 and after 2015
 benefits.now();   // held today, the remedy window on the legacy basis
 
-// Asked once per election the member is compared on: both bases here,
-// because they have a remedy window. Every section is drawn on one date.
-for (const kind of benefits.elections) {
-  const position = benefits.at({
-    leaving: isoDate('2039-09-30'),
-    drawing: isoDate('2039-09-30'),
-    remedy: {kind},
-    cash: {kind: 'maximum'},
+// What happens next, one event at a time. Each gives new benefits and
+// leaves the old ones alone, so one object compares both McCloud options.
+for (const basis of benefits.elections) {
+  const left = benefits.chooseMcCloud(basis).leave(isoDate('2039-09-30'));
+
+  // Everything on one day,
+  const together = left.draw(isoDate('2039-09-30'), {
+    sections: [SECTIONS.s1995, SECTIONS.s2015], cash: {kind: 'maximum'},
   });
-  position.awards;       // one per section and basis, each factored
-  position.section2015;  // the 2015 Section's ledgers, estimated history, curve
-  position.crystallised; // the pension and automatic lump sum, summed
-  position.cash;         // the cash taken across the whole
+  together.pension;      // a year, after reductions and the cash swap
+  together.cash;         // all the cash
+  together.awards;       // one per section and basis, each factored
+  together.section2015;  // the 2015 Section's ledgers and curve, in payment
+  together.remedyWindow; // the McCloud years', on 2015 rules
+
+  // or each section at its own age.
+  const early = left.draw(isoDate('2039-10-01'), {
+    sections: [SECTIONS.s1995], cash: {kind: 'automatic-only'},
+  });
+  early.benefits.draw(isoDate('2046-03-01'), {
+    sections: [SECTIONS.s2015], cash: {kind: 'maximum'},
+  });
+
+  // Or half of everything, working on for four fifths of the hours.
+  const part = benefits.chooseMcCloud(basis)
+    .retirePartially(isoDate('2039-10-01'), {
+      share: 0.5, hoursKept: 0.8, cash: {kind: 'automatic-only'},
+    });
+  part.benefits;         // the rest, still building
 }
 
 // One tax year's pension input, for the annual allowance: 2027 is
-// 2026-27 (paye-calc's `taxYearEnd`), for the same leaving and election,
-// valued in that year's cash at 2% CPI.
-const period = benefits.pensionInputPeriod(taxYearEnd(2027), {
-  leaving: isoDate('2039-09-30'), remedy: {kind: 'legacy-basis'},
-}, 0.02);
+// 2026-27 (paye-calc's `taxYearEnd`), in that year's cash at 2% CPI.
+const period = benefits.chooseMcCloud('legacy-basis')
+  .pensionInputPeriod(taxYearEnd(2027), 0.02);
 const input = definedBenefitInput(period); // the year's input amount
 ```
 
-Each section keeps its own rules — denominator, pay measure, pension age, lump sum, factors — so no caller can combine them into one the scheme lacks. Pay comes from the member's pay path (`promotionalIndex` is GAD's curve behind it). Service the library does not model, such as a break, is refused with `BenefitNotModelled` and a `code` to branch on; `NOT_MODELLED` links each code to the issue tracking it. See [*A member's benefits across sections*](docs/how-it-works.md#a-members-benefits-across-sections) for the model. How each arrangement's pension input is valued is [*A year's pension input*](docs/how-it-works.md#a-years-pension-input).
+Each section keeps its own rules (denominator, pay measure, pension age, lump sum, factors), so no caller can combine them into one the scheme lacks. Pay comes from the member's pay path (`promotionalIndex` is GAD's curve behind it). A member who left and came back declares each stretch of service, and [a gap between two](docs/how-it-works.md#gaps-in-service) is read from the dates. A member the library does not model, such as one whose legacy service was part time, is refused with `BenefitNotModelled` and a `code` to branch on; `NOT_MODELLED` links each code to the issue tracking it, or names what lifts it. Which event can follow which is [*What happens next*](docs/how-it-works.md#what-happens-next), and [*A member's benefits across sections*](docs/how-it-works.md#a-members-benefits-across-sections) is the model. How each arrangement's pension input is valued is [*A year's pension input*](docs/how-it-works.md#a-years-pension-input).
 
 ### Project a 2015 Section pension on flat pay
 
@@ -286,6 +300,8 @@ Cross-checked for England against [NHSPRB 39th Report (2026)][nhsprb-39], Table 
 | Applicable amount, defined benefits, `(A + (B × C)) / 4` | [Sch 29 Finance Act 2004 para 2C][sch29p2c] |
 | Relevant valuation factor (20) | [Finance Act 2004 s.276][s276] |
 | Lump Sum Allowance (`LUMP_SUM_ALLOWANCE`, frozen) | [ITEPA 2003 s.637P][s637p] |
+| Lump Sum and Death Benefit Allowance (`LUMP_SUM_AND_DEATH_BENEFIT_ALLOWANCE`) | [ITEPA 2003 s.637R][s637p] |
+| Partial retirement | SI 1995/300, SI 2008/653, SI 2015/94 and SI 2015/95, as [`how-it-works.md`](docs/how-it-works.md#partial-retirement) cites them |
 
 [sis]: https://www.legislation.gov.uk/secondary/public+service+pensions
 [sch29]: https://www.legislation.gov.uk/ukpga/2004/12/schedule/29

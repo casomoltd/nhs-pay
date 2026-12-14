@@ -13,16 +13,18 @@
  */
 import {describe, expect, it} from 'vitest';
 import {NOT_MODELLED} from '../src/errors.js';
-import {inventedFixture, inventedMember} from './helpers.js';
+import {
+  drawTogether, inventedFixture, inventedMember, spanOf,
+} from './helpers.js';
 import {isoDate} from '../src/iso-date.js';
 import {
   memberBenefits, PAST_YEARS, SECTIONS,
 } from '../src/member/index.js';
 import {revaluationFor} from '../src/revaluation.js';
 import type {
+  Drawn,
   Member,
-  Position,
-  RemedyElection,
+  RemedyBasis,
 } from '../src/member/index.js';
 import {schemeYearEnd} from '../src/pension/scheme-year.js';
 
@@ -43,28 +45,34 @@ const PENNY = 2;
 describe('the invented member, worked by hand', () => {
   it('holds the remedy window in the 1995 Section', () => {
     expect(benefits.periods).toEqual([
-      {section: 'section-1995', from: '2004-04-01',
-        to: '2015-03-31', kind: 'ordinary'},
-      {section: 'section-1995', from: '2015-04-01',
-        to: '2022-03-31', kind: 'remedy-window'},
-      {section: 'section-2015', from: '2022-04-01',
-        to: null, kind: 'ordinary'},
+      {section: 'section-1995', span: {from: '2004-04-01', to: '2015-03-31'},
+        kind: 'ordinary'},
+      {section: 'section-1995', span: {from: '2015-04-01', to: '2022-03-31'},
+        kind: 'remedy-window'},
+      {section: 'section-2015', span: {from: '2022-04-01', to: null},
+        kind: 'ordinary'},
     ]);
   });
 
   it.each(invented.positions.map((p) => [p.drawn, p.election, p] as const))(
     'drawn %s, %s', (drawn, election, expected) => {
-      const position = benefits.at({
+      const position = drawTogether(benefits, {
         leaving: isoDate(drawn),
         drawing: isoDate(drawn),
-        remedy: {kind: election},
+        basis: election,
         cash: {kind: 'maximum'},
       });
       expect(position.awards.map((a) => a.pension.after.real))
         .toHaveLength(expected.awards.length);
       position.awards.forEach((award, i) => {
-        expect(award.section).toBe(expected.awards[i].section);
+        // The oracle names the section whose service it is, which a remedy
+        // window's award keeps on its periods. On the 2015 rules it is the
+        // 2015 Section's to draw.
+        expect(award.periods[0].section).toBe(expected.awards[i].section);
         expect(award.provenance.accrual).toBe(expected.awards[i].basis);
+        expect(award.section).toBe(
+          award.provenance.accrual === 'career-average'
+            ? 'section-2015' : 'section-1995');
         expect(award.pension.after.real, `award ${i} pension`)
           .toBeCloseTo(expected.awards[i].pension, PENNY);
         expect(award.automaticLumpSum.after.real, `award ${i} lump sum`)
@@ -76,15 +84,15 @@ describe('the invented member, worked by hand', () => {
       const [legacy] = position.awards;
       expect(legacy.provenance).toMatchObject({
         accrual: 'final-salary',
-        membership: expected.service1995,
+        runs: [{membership: expected.service1995}],
       });
       expect(position.crystallised.pension.real)
         .toBeCloseTo(expected.pension, PENNY);
       expect(position.crystallised.automaticLumpSum.real)
         .toBeCloseTo(expected.automaticLumpSum, PENNY);
-      expect(position.cash.lumpSum.real)
+      expect(position.cash.real)
         .toBeCloseTo(expected.maximumCash, PENNY);
-      expect(position.cash.residualPension.real)
+      expect(position.pension.real)
         .toBeCloseTo(expected.residualAtMaximum, PENNY);
       expect(legacy.pension.factor.factor, '1995 factor')
         .toBe(expected.factors['1995Pension']);
@@ -93,7 +101,7 @@ describe('the invented member, worked by hand', () => {
       if (legacy.provenance.accrual !== 'final-salary') {
         throw new Error('the legacy award is not final salary');
       }
-      expect(legacy.provenance.finalPay, 'final pay')
+      expect(legacy.provenance.runs[0].finalPay, 'final pay')
         .toBeCloseTo(expected.finalPay, PENNY);
     },
   );
@@ -105,9 +113,9 @@ describe('the automatic lump sum before its factor', () => {
   const early = invented.positions.find((p) =>
     p.drawn === '2037-03-31' && p.election === 'legacy-basis');
   if (early === undefined) throw new Error('no early legacy position');
-  const position = benefits.at({
+  const position = drawTogether(benefits, {
     leaving: isoDate(early.drawn), drawing: isoDate(early.drawn),
-    remedy: {kind: early.election}, cash: {kind: 'automatic-only'},
+    basis: early.election, cash: {kind: 'automatic-only'},
   });
   const [legacy, career] = position.awards;
 
@@ -153,29 +161,29 @@ describe('the legacy section', () => {
     // final pay, three times the pension as an automatic lump sum. No late
     // uplift is this library's reading, which section-factors.test.ts
     // holds to the factor itself.
-    expect(benefits.legacy).toEqual({
+    expect(benefits.legacy).toEqual([{
       section: SECTIONS.s1995, pensionAge: 60, denominator: 80,
       automaticLumpSum: 3, lateUplift: false,
-    });
+    }]);
   });
 });
 
 describe('the two rulers', () => {
-  const drawn = (cpi: number): Position => memberBenefits(
+  const drawn = (cpi: number): Drawn => drawTogether(memberBenefits(
     member, {assumedCpi: cpi, pastYears: 'assumed'}, TODAY,
-  ).at({
+  ), {
     leaving: isoDate('2037-03-31'),
     drawing: isoDate('2037-03-31'),
-    remedy: {kind: 'legacy-basis'},
+    basis: 'legacy-basis',
     cash: {kind: 'maximum'},
   });
-  const money = (p: Position) => [
+  const money = (p: Drawn) => [
     ...p.awards.flatMap((a) => [
       a.pension.beforeFactor, a.pension.after,
       a.automaticLumpSum.beforeFactor, a.automaticLumpSum.after,
     ]),
     p.crystallised.pension, p.crystallised.automaticLumpSum,
-    p.cash.lumpSum, p.cash.residualPension,
+    p.cash, p.pension,
   ];
 
   it('agree when there is no inflation', () => {
@@ -198,8 +206,7 @@ describe('the two rulers', () => {
     expect(ratio(legacy.pension.after)).toBeCloseTo(1.02 ** 10, 9);
     expect(ratio(legacy.automaticLumpSum.after))
       .toBeCloseTo(ratio(legacy.pension.after), 9);
-    expect(ratio(p.cash.residualPension))
-      .toBeCloseTo(ratio(p.cash.lumpSum), 9);
+    expect(ratio(p.pension)).toBeCloseTo(ratio(p.cash), 9);
   });
 
   it('carry a 2015 pot on its own ruler, not the price level', () => {
@@ -233,10 +240,10 @@ describe('drawing on the pension-age birthday', () => {
     // 1 January 2047, is nine months and a day: a nine-month leaver
     // adjustment (SI 2015/94 Sch 9 para 3), and nine months' pay on the
     // same count, the library's reading of para 28(2)(b).
-    const p = benefits.at({
+    const p = drawTogether(benefits, {
       leaving: isoDate('2047-01-01'),
       drawing: isoDate('2047-01-01'),
-      remedy: {kind: 'legacy-basis'},
+      basis: 'legacy-basis',
       cash: {kind: 'automatic-only'},
     });
     const own = p.awards.at(-1);
@@ -258,10 +265,10 @@ describe('drawing on the pension-age birthday', () => {
 });
 
 describe('the election', () => {
-  const at = (remedy: RemedyElection) => benefits.at({
+  const on = (basis: RemedyBasis) => drawTogether(benefits, {
     leaving: isoDate('2039-09-30'),
     drawing: isoDate('2039-09-30'),
-    remedy,
+    basis,
     cash: {kind: 'automatic-only'},
   });
 
@@ -269,8 +276,8 @@ describe('the election', () => {
     // The 2015 Section's own award is the same under either election:
     // revaluation is linear in each year's accrual, so only the
     // window's own term changes.
-    const legacy = at({kind: 'legacy-basis'});
-    const reformed = at({kind: 'section-2015-basis'});
+    const legacy = on('legacy-basis');
+    const reformed = on('section-2015-basis');
     const own = (p: typeof legacy) => {
       const award = p.awards.at(-1);
       if (award === undefined) throw new Error('no 2015 Section award');
@@ -279,17 +286,17 @@ describe('the election', () => {
     expect(own(legacy)).toBeCloseTo(own(reformed), 9);
   });
 
-  it('names the 2015 Section award\'s own walk as the position\'s ledger',
+  it('names the 2015 Section award\'s own walk as the draw\'s ledger',
     () => {
-      const p = at({kind: 'legacy-basis'});
+      const p = on('legacy-basis');
       const own = p.awards.at(-1);
-      expect(own?.ledgers?.cash).toBe(p.section2015.ledgers.cash);
+      expect(own?.ledgers?.cash).toBe(p.section2015?.ledgers.cash);
       expect(own?.ledgers?.todaysMoney)
-        .toBe(p.section2015.ledgers.todaysMoney);
+        .toBe(p.section2015?.ledgers.todaysMoney);
     });
 
   it('walks the window on its own ledger, earning only inside it', () => {
-    const reformed = at({kind: 'section-2015-basis'});
+    const reformed = on('section-2015-basis');
     const window = reformed.awards.find((a) =>
       a.periods[0].kind === 'remedy-window');
     if (window?.ledgers === null || window === undefined) {
@@ -303,12 +310,12 @@ describe('the election', () => {
   });
 
   it('reads the published Orders on the cash ruler when asked', () => {
-    const published = memberBenefits(
+    const published = drawTogether(memberBenefits(
       member, {assumedCpi: 0.02, pastYears: PAST_YEARS.published}, TODAY,
-    ).at({
+    ), {
       leaving: isoDate('2039-09-30'),
       drawing: isoDate('2039-09-30'),
-      remedy: {kind: 'section-2015-basis'},
+      basis: 'section-2015-basis',
       cash: {kind: 'automatic-only'},
     });
     const window = published.awards.find((a) =>
@@ -347,21 +354,14 @@ describe('the election', () => {
   it('is required of a remedy member, and refused of anyone else',
     () => {
       expect(benefits.remedy).toBe(true);
-      expect(() => at({kind: 'none'})).toThrow(RangeError);
+      expect(() => on('none')).toThrow(/McCloud choice comes first/);
       const later = memberBenefits({
         ...member,
-        service: [{
-          section: SECTIONS.s2015,
-          joined: isoDate('2016-04-01'),
-          left: null,
-        }],
+        service: [
+          {section: SECTIONS.s2015, span: spanOf('2016-04-01', null)},
+        ],
       }, {assumedCpi: 0.02, pastYears: 'assumed'}, TODAY);
-      expect(() => later.at({
-        leaving: isoDate('2039-09-30'),
-        drawing: isoDate('2039-09-30'),
-        remedy: {kind: 'legacy-basis'},
-        cash: {kind: 'automatic-only'},
-      })).toThrow(RangeError);
+      expect(() => later.chooseMcCloud('legacy-basis')).toThrow(RangeError);
       expect(later.remedy).toBe(false);
     });
 });
@@ -370,8 +370,7 @@ describe('a part-time member in the 2015 Section alone', () => {
   it('is priced on the pay given, as a full-time member on that pay is', () => {
     const only2015: Member = {
       ...member,
-      service: [{section: SECTIONS.s2015, joined: isoDate('2016-04-01'),
-        left: null}],
+      service: [{section: SECTIONS.s2015, span: spanOf('2016-04-01', null)}],
       statement: null,
     };
     const assumptions = {assumedCpi: 0.02, pastYears: 'assumed'} as const;
@@ -384,20 +383,6 @@ describe('a part-time member in the 2015 Section alone', () => {
 });
 
 describe('what the library refuses rather than prices', () => {
-  it('a break in pensionable service', () => {
-    expect(() => memberBenefits({
-      ...member,
-      service: [
-        {section: SECTIONS.s1995, joined: isoDate('2004-04-01'),
-          left: isoDate('2010-03-31')},
-        {section: SECTIONS.s2015, joined: isoDate('2016-04-01'),
-          left: null},
-      ],
-    }, {assumedCpi: 0.02, pastYears: 'assumed'}, TODAY)).toThrow(
-      expect.objectContaining({code: NOT_MODELLED.breakInService}),
-    );
-  });
-
   it('part-time pay with legacy service', () => {
     expect(() => memberBenefits({
       ...member,
@@ -456,7 +441,7 @@ describe('now', () => {
     const left = memberBenefits({
       ...member,
       service: member.service.map((p) => p.section === SECTIONS.s2015
-        ? {...p, left: isoDate('2024-03-31')}
+        ? {...p, span: spanOf(p.span.from, '2024-03-31')}
         : p),
     }, {assumedCpi: 0.02, pastYears: 'assumed'}, TODAY);
     const best = Math.max(...[2024, 2023, 2022].map(oraclePay));

@@ -157,20 +157,25 @@ import {
   npaDate,
   periodInYearsMonths,
 } from './dates.js';
+import {refuseDrawnBefore55} from './pension/ages.js';
 import type {ProjectionMoney} from './pension/money.js';
 import {createPrices} from './pension/prices.js';
 import type {Prices} from './pension/prices.js';
-import {
-  ACCRUAL_RATE, atDrawing, buildLedger, flatPay,
-} from './pension/ledger.js';
+import {ACCRUAL_RATE, flatPay} from './pension/earnings.js';
+import {atDrawing, buildLedger, readerOver} from './pension/ledger.js';
 import {estimateHistory} from './pension/history.js';
 import type {EstimatedHistory} from './pension/history.js';
-import type {AppliedDrawing, MemberLedger} from './pension/ledger.js';
+import type {LedgerYear, MemberLedger} from './pension/ledger.js';
 import {buildCurve, walkThrough} from './pension/curve.js';
 import type {ProjectionPoint} from './pension/curve.js';
-import {schemeYearBefore, schemeYearEndDate} from './pension/scheme-year.js';
+import {
+  schemeYearBefore, schemeYearEndDate, schemeYearEndFor,
+} from './pension/scheme-year.js';
+import {isoDateOf} from './iso-date.js';
 import {seedFromBalanceAt, seedFromJoinDate} from './pension/seed.js';
 import type {LedgerSeed} from './pension/seed.js';
+import {servedThroughout} from './pension/served.js';
+import {between} from './span.js';
 import {FACTOR_APPLIES, factorTable, TABLES_2015} from './factor-basis.js';
 import type {
   FactorProvenance,
@@ -178,6 +183,23 @@ import type {
 } from './gad/factor-table.js';
 
 // ── Types ───────────────────────────────────────────
+
+/** A projection's drawing. */
+export interface AppliedDrawing {
+  /** The retirement date itself — drawing is date-based, by
+   * years and months from NPA, not annual. */
+  readonly on: Date;
+  readonly factor: number;
+  /** The table the factor was read from, and which issue of it; null
+   * where none was: retiring at NPA is neither early nor late, and
+   * naming a table there would cite an early-retirement reduction to
+   * a member who took none. One field, so a table cannot be named
+   * without the issue it was read from. */
+  readonly table: {
+    readonly kind: FactorTableKind;
+    readonly provenance: FactorProvenance;
+  } | null;
+}
 
 /** A retirement factor and the table it came from, or 1 with no table
  *  for a drawing exactly at the pension age. The shape of the
@@ -325,11 +347,11 @@ export interface PensionProjectionResult {
 }
 
 /**
- * Kind-normalised evaluation context. The ledger IS the model;
- * everything below it is a named index into the same list, so
- * "the curve's in-payment base is the reported pension" is a
- * consequence of there being one list rather than a property a
- * test has to assert.
+ * Kind-normalised evaluation context. The ledger IS the model.
+ * `paid` is its rows with the factor on them, the one place it is
+ * put on, and the curve and the rows a caller reads both come
+ * from there, so they can't disagree about the pension in
+ * payment.
  */
 interface Resolved {
   readonly today: Date;
@@ -338,9 +360,12 @@ interface Resolved {
   readonly prices: Prices;
   readonly dateOfBirth: Date;
   readonly exitDate: Date;
-  readonly retirementDate: Date;
+  readonly drawn: AppliedDrawing;
   readonly npa: number;
+  /** The walk, with no factor in it. */
   readonly ledger: MemberLedger;
+  /** The same rows as the member is paid: see `withFactor`. */
+  readonly paid: MemberLedger;
   /** The estimated run-up before a stated balance, in THIS
    * run's money. Null for an estimation, which walks from the
    * join date already, and for a statement with no join date. */
@@ -356,15 +381,13 @@ interface Resolved {
   readonly accruedAtExit: number;
   readonly revaluedAtRetirement: number;
   readonly annualPension: number;
-  readonly factor: number;
-  readonly drawnTable: AppliedDrawing['table'];
 }
 
 // ── Constants ───────────────────────────────────────
 
-/* The accrual rate is owned by the ledger that applies it and
-   re-exported here, so the record and every figure read off it
-   cannot hold two different 1/54s. */
+/* The accrual rate is owned by `pension/earnings.ts`, which
+   applies it, and re-exported here, so the record and every
+   figure read off it cannot hold two different 1/54s. */
 export {ACCRUAL_RATE};
 
 // ── Retirement Factor ───────────────────────────────
@@ -384,8 +407,9 @@ const MAIN_2015 = TABLES_2015[FACTOR_APPLIES.pension];
  *
  * A second route to the factor `factor2015` reads through
  * `factor-basis.ts`, kept because this public signature takes the
- * pension-age date where that door takes a date of birth. It
- * retires with `projectPension`
+ * pension-age date where that door takes a date of birth. With no
+ * date of birth it can't refuse a drawing before 55, as that door
+ * does. It retires with `projectPension`
  * (https://github.com/casomoltd/nhs-pay/issues/21), and until then
  * `tests/section-factors.test.ts` holds the two routes equal.
  */
@@ -447,11 +471,14 @@ export function yearlyAccrual(
  * Injectable so tests can pin exact curve values;
  * captured exactly once and threaded (a second capture
  * could flip the ms-precision accrued flag).
+ *
+ * Throws RangeError for a pension drawn before 55.
  */
 export function projectPension(
   input: PensionProjectionInput,
   today: Date = new Date(),
 ): PensionProjectionResult {
+  refuseDrawnBefore55(input.dateOfBirth, input.retirementDate);
   /* TWO RUNS, not one run read two ways. Cash at the caller's
      assumption; today's money with that assumption set to zero,
      which is what "ignore inflation" means: the pension
@@ -480,69 +507,108 @@ export function projectPension(
     revaluedAtRetirement: pair(
       cash.revaluedAtRetirement,
       todays.revaluedAtRetirement,
-      cash.retirementDate,
+      cash.drawn.on,
     ),
     annualPension: pair(
       cash.annualPension, todays.annualPension,
-      cash.retirementDate,
+      cash.drawn.on,
     ),
     accruedNow: pair(
-      cash.ledger.atDate(today), todays.ledger.atDate(today),
+      cash.paid.atDate(today), todays.paid.atDate(today),
       today,
     ),
-    factor: cash.factor,
-    drawnTable: cash.drawnTable,
+    factor: cash.drawn.factor,
+    drawnTable: cash.drawn.table,
     adjustmentAmount: pair(
       cash.revaluedAtRetirement - cash.annualPension,
       todays.revaluedAtRetirement - todays.annualPension,
-      cash.retirementDate,
+      cash.drawn.on,
     ),
-    curve: buildCurve(cash, todays),
+    curve: buildCurve(curveRunOf(cash), curveRunOf(todays)),
     isEstimation: cash.isEstimation,
     estimatedHistory: todays.history,
-    ledger: cash.ledger,
+    ledger: cash.paid,
     /* The CASH run's series — the caller's own assumption. The
        today's-money run's is the same object at a zero rate, so
        converting an external figure through it is the identity,
        which is what "today's money" means. */
     prices: cash.prices,
-    todaysMoneyLedger: todays.ledger,
+    todaysMoneyLedger: todays.paid,
   };
 }
 
 // ── Internal Helpers ────────────────────────────────
 
-/** The flat-pay walk from `seed` to the drawing, and the factor the
- *  drawing takes. */
+/** The drawing, and the factor it takes. */
+function drawingOf(
+  {retirementDate, dateOfBirth, npa}: PensionProjectionInput,
+): AppliedDrawing {
+  const {factor, type, provenance} = retirementFactor(
+    retirementDate, npaDate(dateOfBirth, npa));
+  return {
+    on: retirementDate, factor,
+    table: type === null ? null : {kind: type, provenance},
+  };
+}
+
+/**
+ * The rows as this projection reports them: the pension in payment, the
+ * factor applied, from the close of the year it is drawn in. The walk
+ * itself carries no factor, and everything after a drawing is
+ * multiplication, so each later row is the walk's times the factor. A
+ * drawing at or before the seed's own year end falls on no row, and
+ * leaves the rows as walked.
+ */
+function withFactor(
+  ledger: MemberLedger, seed: LedgerSeed, {on, factor}: AppliedDrawing,
+): MemberLedger {
+  const drawnYear = schemeYearEndFor(on);
+  const onARow = ledger.years.some((y) => y.schemeYearEnd === drawnYear);
+  if (!onARow) return ledger;
+  const paid = (row: LedgerYear): LedgerYear => {
+    if (row.schemeYearEnd < drawnYear) return row;
+    const closing = row.closing * factor;
+    if (row.schemeYearEnd === drawnYear) return Object.freeze({...row, closing});
+    return Object.freeze({
+      ...row,
+      opening: row.opening * factor,
+      revalued: row.revalued * factor,
+      accrued: row.accrued * factor,
+      closing,
+    });
+  };
+  return readerOver(Object.freeze(ledger.years.map(paid)), seed);
+}
+
+/** A run as the curve reads it: over the rows as paid, which `withFactor`
+ *  has already put the factor on, so the curve has none left to apply. */
+function curveRunOf(run: Resolved): Parameters<typeof buildCurve>[0] {
+  const {paid, drawn: {on}} = run;
+  return {...run, ledger: paid, drawn: {on, factor: 1}, lastEvent: on};
+}
+
+/** The flat-pay walk from `seed` to the drawing. */
 function walkToDrawing(
   input: PensionProjectionInput, seed: LedgerSeed, prices: Prices,
-): Pick<Resolved, 'ledger' | 'factor' | 'drawnTable'> {
+): MemberLedger {
   const {currentSalary, dateOfBirth, exitDate, retirementDate, npa} = input;
-  const drawing = retirementFactor(retirementDate, npaDate(dateOfBirth, npa));
-  const drawnTable = drawing.type === null
-    ? null
-    : {kind: drawing.type, provenance: drawing.provenance};
-  const ledger = buildLedger({
+  return buildLedger({
     seed,
     payIn: flatPay(currentSalary),
     exitDate,
-    retirementDate,
+    served: servedThroughout(seed, exitDate),
+    drawnInFull: retirementDate,
+    withdrawals: [],
     prices,
     through: walkThrough(retirementDate, npaDate(dateOfBirth, npa)),
-    drawingFor: () => ({
-      on: retirementDate,
-      factor: drawing.factor,
-      table: drawnTable,
-    }),
   });
-  return {ledger, factor: drawing.factor, drawnTable};
 }
 
 function resolveProjection(
   input: PensionProjectionInput,
   today: Date,
 ): Resolved {
-  const {dateOfBirth, exitDate, retirementDate, npa, assumedCpi} = input;
+  const {dateOfBirth, exitDate, npa, assumedCpi} = input;
 
   /* The drawing date is used EXACTLY AS GIVEN, to the day.
      Retiring on a birthday, mid-month, or on a scheme year end
@@ -567,11 +633,13 @@ function resolveProjection(
     ? seedFromJoinDate(input.joinDate)
     : seedFromBalanceAt(
         {balance: input.accruedPension, asOf: input.statementDate},
-        exitDate, retirementDate, prices,
+        exitDate, prices,
       );
 
-  const {ledger, factor, drawnTable} = walkToDrawing(input, seed, prices);
-  const {revalued, drawn} = atDrawing(ledger, retirementDate, factor);
+  const drawn = drawingOf(input);
+  const ledger = walkToDrawing(input, seed, prices);
+  const paid = withFactor(ledger, seed, drawn);
+  const revalued = atDrawing(ledger, drawn.on);
 
   /* Illustration only, and only where a statement leaves a gap:
      an estimation path already walks from the join date, so
@@ -580,7 +648,7 @@ function resolveProjection(
   const history = input.kind === 'statement'
       && input.joinDate !== undefined
     ? estimateHistory({
-        joinDate: input.joinDate,
+        served: [between(isoDateOf(input.joinDate), null)],
         statedBalance: seed.opening,
         statementSchemeYearEnd: seed.atSchemeYearEnd,
         prices,
@@ -588,8 +656,8 @@ function resolveProjection(
     : null;
 
   return {
-    today, dateOfBirth, exitDate, retirementDate, npa,
-    ledger, history, isEstimation, factor, drawnTable, prices,
+    today, dateOfBirth, exitDate, drawn, npa,
+    ledger, paid, history, isEstimation, prices,
     /* The earliest date the ledger holds a balance for, which
        is the seed's own year end — NOT today.
 
@@ -609,9 +677,9 @@ function resolveProjection(
     ),
     // The leaving row settles on the last day of service, so the
     // entitlement is read there, before any retirement factor.
-    accruedAtExit: ledger.accruedAt(exitDate),
+    accruedAtExit: paid.accruedAt(exitDate),
     revaluedAtRetirement: revalued,
-    annualPension: drawn,
+    annualPension: revalued * drawn.factor,
   };
 }
 

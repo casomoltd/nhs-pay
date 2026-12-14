@@ -222,11 +222,11 @@ export class BenefitNotModelled extends Error {
 
 /**
  * A read of a member's 2015 Section balance on a date before their
- * statement's 31 March, or a leaving before it. Not a build to come: a
- * statement gives a balance at its 31 March and nothing of the dates
- * before it, so there is no figure to give, and answering with the
- * statement's own balance would state one nobody holds. Data absence,
- * like {@link ScaleUnavailable}.
+ * statement's 31 March. Not a build to come: a statement gives a balance at
+ * its 31 March and nothing of the dates before it, so there is no figure to
+ * give, and answering with the statement's own balance would state one
+ * nobody holds. Data absence, like {@link ScaleUnavailable}. Having left
+ * before it is no such read: the balance says what they left with.
  */
 export class BeforeStatement extends Error {
   constructor(
@@ -265,20 +265,36 @@ export class AdditionalPensionUnavailable extends Error {
 
 /** What {@link BenefitNotModelled} refuses, as a closed set a
  *  consumer can branch on. Each is deferred, and each names the issue
- *  that carries what a build would take. */
+ *  that carries what a build would take, or the condition that lifts it. */
 export const NOT_MODELLED = {
-  // https://github.com/casomoltd/nhs-pay/issues/16
-  breakInService: 'break-in-service',
-  // https://github.com/casomoltd/nhs-pay/issues/16
-  bothLegacySections: 'both-legacy-sections',
-  // https://github.com/casomoltd/nhs-pay/issues/19
-  no2015Section: 'no-2015-section',
-  // https://github.com/casomoltd/nhs-pay/issues/19
-  remedyMemberLeftEarly: 'remedy-member-left-before-2022',
+  // Lifted once NHSBSA says which of two 2015 Section pots a statement
+  // covers, which no source read here does, and which one a partial
+  // retirement takes its share from: the regulations and NHSBSA's own form
+  // differ.
+  two2015Pots: 'two-2015-pots',
+  // SI 2008/653 reg 2.B.1A (SA-135) lets someone whose 1995 Section pension
+  // was in payment by 1 October 2009 come back to the 2008 Section with no
+  // five-year break. Their 1995 pension is being paid, and a record does not
+  // say so. Lifted once a member can say a pension is already in payment.
+  movedTo2008Early: 'moved-to-2008-within-five-years',
+  // Lifted once a member can hold a 2015 Section pension in payment beside a
+  // second one still building, with the Order and the factors each takes.
+  rejoinedAfter2015Draw: 'rejoined-after-2015-draw',
+  // Someone who draws a legacy section, then comes back inside the remedy
+  // period, builds remedy service in the section they have drawn. Lifted once
+  // a drawn legacy section can be drawn again for service after the draw,
+  // which needs a source for how that pension is worked out.
+  remedyAfterLegacyDraw: 'remedy-after-legacy-draw',
+  // Lifted once a source says which pair of periods is compared first: SI
+  // 2008/653 reg 2.G.1(8) (SA-135) doesn't.
+  finalPayBreaks: 'final-pay-breaks',
+  // A pension that needs two years' qualifying service, for someone whose
+  // record doesn't show them. They reach them only with a transfer in, or
+  // with service before a break too long to join, if NHSBSA approved it
+  // (SA-167). Lifted once a member can say either.
+  underTwoYearsService: 'under-two-years-service',
   // https://github.com/casomoltd/nhs-pay/issues/20
   statementBeforeRollback: 'statement-before-rollback',
-  // https://github.com/casomoltd/nhs-pay/issues/18
-  preservedDrawnEarly: 'preserved-benefits-drawn-early',
   // https://github.com/casomoltd/nhs-pay/issues/26
   partTimeLegacy: 'part-time-legacy-service',
 } as const;
@@ -288,8 +304,6 @@ export type NotModelled = (typeof NOT_MODELLED)[keyof typeof NOT_MODELLED];
 /** What a {@link BeforeStatement} refused, as a closed set a consumer can
  *  branch on. */
 export const STATEMENT_READS = {
-  /** A leaving, which a walk would never reach. */
-  leaving: 'leaving',
   /** The balance held on a date. */
   balance: 'balance',
   /** The close of a scheme year. */

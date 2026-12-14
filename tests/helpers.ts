@@ -12,14 +12,18 @@ import {parse} from 'csv-parse/sync';
 import {getAfcScales} from '../src/index.js';
 import {revaluationFor} from '../src/revaluation.js';
 import {schemeYearEnd} from '../src/pension/scheme-year.js';
+import type {CashChoice} from '../src/commutation.js';
 import {isoDate} from '../src/iso-date.js';
+import type {IsoDate} from '../src/iso-date.js';
 import type {
-  Member, REMEDY_BASES, RemedyBasis, SectionId,
+  Drawn, McCloudBasis, Member, MemberBenefits, RemedyBasis, SectionId,
 } from '../src/member/index.js';
+import {buildLedger} from '../src/pension/ledger.js';
+import type {LedgerRequest, MemberLedger} from '../src/pension/ledger.js';
+import {servedThroughout} from '../src/pension/served.js';
 import type {SteppedPoint} from '../src/scale-point.js';
-
-/** An election a remedy member makes: either basis, never none. */
-export type MadeElection = Exclude<RemedyBasis, typeof REMEDY_BASES.none>;
+import {between} from '../src/span.js';
+import type {ClosedSpan, Span} from '../src/span.js';
 
 /** The invented member's pay ladder as its oracle states it: labels
  *  and salaries, the form an implementation that does not import this
@@ -44,7 +48,7 @@ interface InventedFixture {
   payPath: {schemeYearEnd: number; pay: number; basis: string}[];
   positions: {
     drawn: string;
-    election: MadeElection;
+    election: McCloudBasis;
     service1995: number;
     finalPay: number;
     factors: {'1995Pension': number; '1995LumpSum': number; '2015': number};
@@ -127,6 +131,42 @@ export function inventedFixture(): InventedFixture {
   )) as InventedFixture;
 }
 
+/** A ledger over service with no gap, from where its seed's walk opens to
+ *  the leaving, with no partial retirement. */
+export function unbrokenLedger(
+  req: Omit<LedgerRequest, 'served' | 'withdrawals'>,
+): MemberLedger {
+  return buildLedger({
+    ...req, served: servedThroughout(req.seed, req.exitDate), withdrawals: [],
+  });
+}
+
+/** One drawing of everything a member holds: leaving on `leaving` where they
+ *  have not left already, on the McCloud basis given, and every section on
+ *  one day. */
+export function drawTogether(benefits: MemberBenefits, {
+  leaving, drawing, basis, cash,
+}: {
+  readonly leaving: IsoDate;
+  readonly drawing: IsoDate;
+  readonly basis: RemedyBasis;
+  readonly cash: CashChoice;
+}): Drawn {
+  const chosen = basis === 'none' ? benefits : benefits.chooseMcCloud(basis);
+  const building = chosen.periods.at(-1)?.span.to === null;
+  const left = building ? chosen.leave(leaving) : chosen;
+  const [first, ...rest] = left.sections;
+  return left.draw(drawing, {sections: [first, ...rest], cash});
+}
+
+/** A span from dates as a test writes them: one day to another, or to null
+ *  while it is still going. */
+export function spanOf(from: string, to: string): ClosedSpan;
+export function spanOf(from: string, to: string | null): Span;
+export function spanOf(from: string, to: string | null): Span {
+  return between(isoDate(from), to === null ? null : isoDate(to));
+}
+
 /**
  * The invented member as this library takes one: no statement, and pay on
  * the published 2026-27 England band the oracle's ladder matches. Read
@@ -138,9 +178,7 @@ export function inventedMember(): Member {
   return {
     dateOfBirth: isoDate(member.dateOfBirth),
     service: member.service.map((p) => ({
-      section: p.section,
-      joined: isoDate(p.joined),
-      left: p.left === null ? null : isoDate(p.left),
+      section: p.section, span: spanOf(p.joined, p.left),
     })),
     pay: {
       declared: [],

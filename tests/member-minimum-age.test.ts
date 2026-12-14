@@ -11,7 +11,8 @@ import {describe, expect, it} from 'vitest';
 import {getAfcScales, mayDrawOn} from '../src/index.js';
 import {isoDate} from '../src/iso-date.js';
 import {memberBenefits, SECTIONS} from '../src/member/index.js';
-import type {DeclaredPeriod, MemberBenefits} from '../src/member/index.js';
+import type {MemberBenefits, Membership} from '../src/member/index.js';
+import {drawTogether, spanOf} from './helpers.js';
 
 const TODAY = new Date(2026, 8, 23);
 const band6 = getAfcScales('2026-27', 'england')
@@ -19,7 +20,7 @@ const band6 = getAfcScales('2026-27', 'england')
 if (band6 === undefined) throw new Error('Band 6 missing');
 const point = band6.points[0];
 
-const withService = (service: DeclaredPeriod[]) => memberBenefits({
+const withService = (service: Membership[]) => memberBenefits({
   dateOfBirth: isoDate('1979-01-01'),
   service,
   pay: {
@@ -34,13 +35,13 @@ const withService = (service: DeclaredPeriod[]) => memberBenefits({
 }, {assumedCpi: 0.02, pastYears: 'assumed'}, TODAY);
 
 const joinedOn = (joined: string) => withService([
-  {section: SECTIONS.s2015, joined: isoDate(joined), left: null},
+  {section: SECTIONS.s2015, span: spanOf(joined, null)},
 ]);
 
-const drawnOn = (who: MemberBenefits, day: string) => who.at({
+const drawnOn = (who: MemberBenefits, day: string) => drawTogether(who, {
   leaving: isoDate(day),
   drawing: isoDate(day),
-  remedy: who.remedy ? {kind: 'legacy-basis'} : {kind: 'none'},
+  basis: who.remedy ? 'legacy-basis' : 'none',
   cash: {kind: 'automatic-only'},
 });
 
@@ -52,8 +53,7 @@ describe('a member in the scheme before 4 November 2021', () => {
   });
 
   it('is refused a drawing the day before the 55th birthday', () => {
-    expect(() => drawnOn(earlier, '2033-12-31'))
-      .toThrow(/minimum pension age, 55/);
+    expect(() => drawnOn(earlier, '2033-12-31')).toThrow(/drawn before 55/);
   });
 
   it('is valued on the 55th birthday', () => {
@@ -84,16 +84,14 @@ describe('a member who first joined after 3 November 2021', () => {
 
 describe('a legacy member', () => {
   it('is refused below 55, the age the 2015 Section is drawn from', () => {
-    // A protected 50 would be the 1995 Section's alone; `at()` draws the
-    // 2015 Section with it (docs/how-it-works.md#minimum-pension-age).
+    // A protected 50 would be the 1995 Section's alone, and this draw takes
+    // every section (docs/how-it-works.md#minimum-pension-age).
     const legacy = withService([
-      {section: SECTIONS.s1995, joined: isoDate('2004-04-01'),
-        left: isoDate('2015-03-31')},
-      {section: SECTIONS.s2015, joined: isoDate('2015-04-01'), left: null},
+      {section: SECTIONS.s1995, span: spanOf('2004-04-01', '2015-03-31')},
+      {section: SECTIONS.s2015, span: spanOf('2015-04-01', null)},
     ]);
     expect(legacy.minimumPensionAgeOn(isoDate('2033-12-31'))).toBe(55);
-    expect(() => drawnOn(legacy, '2033-12-31'))
-      .toThrow(/minimum pension age, 55/);
+    expect(() => drawnOn(legacy, '2033-12-31')).toThrow(/drawn before 55/);
   });
 });
 

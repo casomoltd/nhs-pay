@@ -29,6 +29,7 @@ import {
   MPA_RISE_JOINED_AFTER,
   normalPensionAge,
 } from '../src/pension/ages.js';
+import {spanOf} from './helpers.js';
 
 // The law's rise in the minimum pension age, from 55 to 57, takes effect on
 // 6 April 2028 (Finance Act 2004 s.279(1)(a)). These are drawing dates: the last
@@ -96,8 +97,8 @@ describe('memberMinimumPensionAge', () => {
 
   it('reads the first joining, not a later period', () => {
     const service = [
-      {section: SECTIONS.s2015, joined: isoDate('2022-04-01')},
-      {section: SECTIONS.s1995, joined: isoDate('2001-04-01')},
+      {section: SECTIONS.s2015, span: spanOf('2022-04-01', null)},
+      {section: SECTIONS.s1995, span: spanOf('2001-04-01', '2022-03-31')},
     ];
     const history = {
       born: isoDate('1970-01-01'), firstJoined: firstJoinedOf({service}),
@@ -126,7 +127,8 @@ describe('MPA_RISE_JOINED_AFTER', () => {
 describe('firstJoinedOf', () => {
   it('reads the earliest period, whatever its order', () => {
     expect(firstJoinedOf({service: [
-      {joined: isoDate('2022-04-01')}, {joined: isoDate('2001-04-01')},
+      {span: {from: isoDate('2022-04-01')}},
+      {span: {from: isoDate('2001-04-01')}},
     ]})).toBe('2001-04-01');
   });
 

@@ -186,7 +186,7 @@ export function additionalPensionCost(input: {
  * the amount wanted.
  *
  * Refused: a member who leaves before drawing (deferred growth is not
- * modelled), or a purchase over the limit.
+ * modelled), a purchase over the limit, or a drawing before 55.
  */
 export function additionalPensionToBuy(input: {
   readonly wanted: number;

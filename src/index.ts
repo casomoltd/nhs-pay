@@ -225,14 +225,13 @@ export type {RevaluationYear} from './revaluation.js';
 // a member's pay path is built inside and reached through the member's
 // benefits.
 export {buildPayPath, PAY_BASES, promotionalIndex} from './pay-path.js';
-export type {
-  PaidMonths, PartYearPay, PayBasis, PayPath, YearPay,
-} from './pay-path.js';
+export type {PaidMonths} from './dates.js';
+export type {PartYearPay, PayBasis, PayPath, YearPay} from './pay-path.js';
 
 // ── Member benefits ────────────────────────────────
 // A member's benefits across every section they hold: built once from
-// the member, asked once per set of retirement choices. The sections
-// themselves are internal.
+// the member, then given what happens next, one event at a time. The
+// sections themselves are internal.
 export {
   ACCRUALS,
   memberBenefits,
@@ -245,31 +244,32 @@ export {
   SECTION_OPENED,
   SECTIONS,
 } from './member/index.js';
+export {between} from './span.js';
+export type {ClosedSpan, Span} from './span.js';
 export {PAY_MEASURES} from './sections/final-salary.js';
-export type {PayMeasure} from './sections/final-salary.js';
+export type {FinalSalaryRun, PayMeasure} from './sections/final-salary.js';
 export type {
-  AllowanceInput,
-  AllowanceReading,
-  AllowanceStatus,
+  AllowanceInput, AllowanceOutlook, AllowanceReading, AllowanceStatus,
   AllowanceYear,
   Assumptions,
   Award,
-  DeclaredPeriod,
+  Drawn,
   Holdings,
   LegacyRules,
   LegacySectionId,
+  McCloudBasis,
   Member,
   MemberBenefits,
+  Membership,
+  PartialTaking,
   PastYears,
-  Position,
   RemedyBasis,
-  RemedyElection,
-  RetirementChoices,
   RulerLedgers,
   Section2015Walk,
   SectionId,
   ServicePeriod,
   StatementBalance,
+  Taking,
 } from './member/index.js';
 export type {DeclaredPay, MemberPay, Sacrifice} from './pay-path.js';
 export {FACTOR_APPLIES, FACTOR_SOURCES} from './factor-basis.js';
@@ -309,8 +309,10 @@ export {
   COMMUTATION_FACTOR,
   HMRC_LUMP_SUM_CAP_PCT,
   LUMP_SUM_ALLOWANCE,
+  LUMP_SUM_AND_DEATH_BENEFIT_ALLOWANCE,
   LUMP_SUM_CAPS,
   nhsCommutationLimits,
+  standardLumpSumAllowance,
   VALUATION_FACTOR,
   commute,
 } from './commutation.js';
@@ -337,6 +339,7 @@ export type {JoiningHistory} from './pension/ages.js';
 
 // ── Pension projection types ─────────────────────────
 export type {
+  AppliedDrawing,
   PensionEstimationInput,
   PensionProjectionInput,
   PensionProjectionResult,
@@ -387,12 +390,10 @@ export {
 export type {LedgerSeed, SeedBasis} from './pension/seed.js';
 export {buildLedger} from './pension/ledger.js';
 export type {
-  AppliedDrawing,
-  AppliedLeaverAdjustment,
-  LedgerRequest,
-  LedgerYear,
-  MemberLedger,
+  LedgerRequest, LedgerYear, MemberLedger,
 } from './pension/ledger.js';
+export type {AppliedLeaverAdjustment} from './pension/leaver.js';
+export type {AppliedWithdrawal, Withdrawal} from './pension/withdrawals.js';
 export type {EstimatedHistory} from './pension/history.js';
 
 // ── HCAS ─────────────────────────────────────────
@@ -469,9 +470,5 @@ export {
   getTaxYearConfig,
 } from '@casomoltd/paye-calc';
 export type {
-  Nation,
-  TaxRegion,
-  TaxYear,
-  PayYear,
-  YearLabel,
+  Nation, TaxRegion, TaxYear, PayYear, YearLabel,
 } from '@casomoltd/paye-calc';

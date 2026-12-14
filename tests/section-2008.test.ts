@@ -17,8 +17,9 @@ import type {Member} from '../src/member/index.js';
 import {buildPayPath, PAY_BASES} from '../src/pay-path.js';
 import type {PayPath, Sacrifice} from '../src/pay-path.js';
 import {createPrices} from '../src/pension/prices.js';
-import {meanOf3ConsecutiveIn10} from '../src/sections/final-salary.js';
+import {meanOf3ConsecutiveIn10} from '../src/sections/final-pay.js';
 import {schemeYearEnd} from '../src/pension/scheme-year.js';
+import {drawTogether, spanOf} from './helpers.js';
 
 /** A pay path from a table of scheme-year pay, for a measure to read. */
 const pathOf = (pay: Readonly<Partial<Record<number, number>>>): PayPath => ({
@@ -30,6 +31,8 @@ const pathOf = (pay: Readonly<Partial<Record<number, number>>>): PayPath => ({
   },
   payBeforeSacrifice: (year) => readPay(pay, year),
   sacrificedOver: () => 0,
+  wholeTimePay: (year) =>
+    ({beforeSacrifice: readPay(pay, year), sacrificed: 0}),
 });
 
 function readPay(
@@ -88,9 +91,8 @@ describe('a 2008 Section member with a remedy window', () => {
   const member: Member = {
     dateOfBirth: isoDate('1975-01-01'),
     service: [
-      {section: SECTIONS.s2008, joined: isoDate('2009-04-01'),
-        left: isoDate('2022-03-31')},
-      {section: SECTIONS.s2015, joined: isoDate('2022-04-01'), left: null},
+      {section: SECTIONS.s2008, span: spanOf('2009-04-01', '2022-03-31')},
+      {section: SECTIONS.s2015, span: spanOf('2022-04-01', null)},
     ],
     pay: {
       declared: Object.entries(declared).map(([year, todaysMoney]) =>
@@ -108,17 +110,17 @@ describe('a 2008 Section member with a remedy window', () => {
   it('states the 2008 Section\'s rules: sixtieths, 65, no lump sum, an uplift',
     () => {
       expect(benefits.remedy).toBe(true);
-      expect(benefits.legacy).toEqual({
+      expect(benefits.legacy).toEqual([{
         section: SECTIONS.s2008, pensionAge: 65, denominator: 60,
         automaticLumpSum: null, lateUplift: true,
-      });
+      }]);
     });
 
   it('prices a late drawing from preserved benefits by hand', () => {
-    const position = benefits.at({
+    const position = drawTogether(benefits, {
       leaving: isoDate('2026-03-31'),
       drawing: isoDate('2042-03-31'),
-      remedy: {kind: 'legacy-basis'},
+      basis: 'legacy-basis',
       cash: {kind: 'automatic-only'},
     });
     const [legacy] = position.awards;
@@ -128,10 +130,12 @@ describe('a 2008 Section member with a remedy window', () => {
     }
     // Membership 1 April 2009 to 31 March 2022, the remedy window on the
     // legacy basis: thirteen years.
-    expect(legacy.provenance.membership).toBeCloseTo(13, 9);
+    const [run, ...others] = legacy.provenance.runs;
+    expect(others).toEqual([]);
+    expect(run.membership).toBeCloseTo(13, 9);
     // Reckonable pay over the ten years to 2025-26: the best three
     // consecutive are 2018-19 to 2020-21, averaging 37,000.
-    expect(legacy.provenance.finalPay).toBeCloseTo(37000, 6);
+    expect(run.finalPay).toBeCloseTo(37000, 6);
     expect(legacy.pension.beforeFactor.real).toBeCloseTo(13 * 37000 / 60, 6);
     expect(legacy.automaticLumpSum.after.real).toBe(0);
     // Drawn at 67 years 2 months: NHSBSA Early and Late Retirement Factors

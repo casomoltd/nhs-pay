@@ -9,7 +9,7 @@ import {PAY_BASES} from '../src/pay-path.js';
 import type {PayPath} from '../src/pay-path.js';
 import {
   bestSingleOf3, meanOf3ConsecutiveIn10,
-} from '../src/sections/final-salary.js';
+} from '../src/sections/final-pay.js';
 
 /** A pay path from a table of scheme-year pay; a year it lacks throws,
  *  so a test also shows which years a measure reads. */
@@ -22,6 +22,8 @@ const pathOf = (pay: Readonly<Partial<Record<number, number>>>): PayPath => ({
   },
   payBeforeSacrifice: (year) => readPay(pay, year),
   sacrificedOver: () => 0,
+  wholeTimePay: (year) =>
+    ({beforeSacrifice: readPay(pay, year), sacrificed: 0}),
 });
 
 function readPay(

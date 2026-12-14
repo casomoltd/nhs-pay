@@ -3,53 +3,51 @@
  * no automatic lump sum. Internal: reached only through the member's
  * benefits.
  */
-import {meanOf3ConsecutiveIn10, PAY_MEASURES} from './final-salary.js';
+import {bestMeanOver} from './final-pay.js';
+import {PAY_MEASURES} from './final-salary.js';
 import type {FinalSalaryRules} from './final-salary.js';
-import {BenefitNotModelled, NOT_MODELLED} from '../errors.js';
-import {drawnEarly, readFactor} from '../factor-basis.js';
+import {readLegacyFactor} from '../factor-basis.js';
 import {LEGACY_PENSION_AGES} from '../pension/ages.js';
-import type {FactorBasis, FactorOutcome} from '../factor-basis.js';
+import type {FactorOutcome, LegacyBasis} from '../factor-basis.js';
 
 /** The pension age the 2008 Section's factors are measured from. */
 const PENSION_AGE = LEGACY_PENSION_AGES.section2008;
 
-/** The 2008 Section's basis: 1-402 before 65, 2-416 after. */
+/** The 2008 Section's basis: 1-402 before 65, 2-416 after. Drawing early is
+ *  for a member who "has reached the age of 55", whenever they left (SI
+ *  2008/653 reg 2.D.4(1)(a), SA-135). */
 const BASIS_2008 = {
   against: PENSION_AGE, early: 'earlyAge65', late: 'late2008',
-} as const satisfies FactorBasis;
+} as const satisfies LegacyBasis;
+
+const RECKONABLE_PAY = {
+  measure: PAY_MEASURES.meanOf3ConsecutiveIn10, over: bestMeanOver,
+} as const;
 
 /** The 2008 Section's statute (SI 2008/653): 1/60 of reckonable pay,
  *  the best average of three consecutive years in the last ten, and
  *  no automatic lump sum. */
 export const RULES_2008: FinalSalaryRules = {
   denominator: 60,
-  payMeasure: PAY_MEASURES.meanOf3ConsecutiveIn10,
   pensionAge: PENSION_AGE,
   lateUplift: true,
-  finalPay: meanOf3ConsecutiveIn10,
+  finalPay: RECKONABLE_PAY,
+  // Its ordinary measure, to "the day before that on which the member
+  // becomes entitled to the pension" (reg 2.A.10(1)(b)(i) and (5)(a)(ii)).
+  partialFinalPay: RECKONABLE_PAY,
+  comparesSeveralGaps: false,
   pensionFactor: factor2008,
   automaticLumpSum: null,
 };
 
 /**
  * The factor for a 2008 Section pension drawn on `drawn`: 1-402 early,
- * 2-416 late.
- *
- * **An early drawing from preserved benefits is refused**, as in the
- * 1995 Section: 1-402 is printed for members retiring early, and whether
- * it also serves a member who left first has not been read at source:
- * https://github.com/casomoltd/nhs-pay/issues/18
+ * 2-416 late. A member who left first reads 1-402 too.
  */
 export function factor2008(
   dateOfBirth: Date,
   leaving: Date,
   drawn: Date,
 ): FactorOutcome {
-  if (drawnEarly(BASIS_2008, dateOfBirth, drawn) && leaving < drawn) {
-    throw new BenefitNotModelled(
-      NOT_MODELLED.preservedDrawnEarly,
-      'a 2008 Section pension drawn before 65 from preserved benefits',
-    );
-  }
-  return readFactor(BASIS_2008, dateOfBirth, drawn);
+  return readLegacyFactor(BASIS_2008, {dateOfBirth, leaving, drawn});
 }

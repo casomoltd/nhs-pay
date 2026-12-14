@@ -4,8 +4,5 @@
     "remark-frontmatter",
     "remark-validate-links",
     "remark-lint-frontmatter-schema"
-  ],
-  "ignore": [
-    "casomo.config.mjs"
   ]
 }

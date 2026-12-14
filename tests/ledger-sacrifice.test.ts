@@ -8,7 +8,7 @@
 import {describe, expect, it} from 'vitest';
 import {isoDate, isoMonth} from '../src/iso-date.js';
 import {buildPayPath} from '../src/pay-path.js';
-import {buildLedger} from '../src/pension/ledger.js';
+import {unbrokenLedger} from './helpers.js';
 import type {LedgerYear} from '../src/pension/ledger.js';
 import {createPrices} from '../src/pension/prices.js';
 import {schemeYearEnd, schemeYearEndDate} from '../src/pension/scheme-year.js';
@@ -42,13 +42,12 @@ describe('a salary sacrifice on the ledger', () => {
       monthlyCash: 510, from: isoMonth('2024-10'), to: isoMonth('2027-09'),
     }],
   }, prices);
-  const leaving = (exitDate: Date) => buildLedger({
+  const leaving = (exitDate: Date) => unbrokenLedger({
     seed: seedFromStatement(1000, schemeYearEnd(2025)),
     payIn: (year, paid) => path.payForMonths(year, paid),
     exitDate,
-    retirementDate: new Date(2045, 0, 1),
+    drawnInFull: new Date(2045, 0, 1),
     prices,
-    drawingFor: () => null,
     through: schemeYearEnd(2029),
   }).years;
 

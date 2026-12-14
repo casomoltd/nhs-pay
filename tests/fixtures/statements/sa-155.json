@@ -1,0 +1,23 @@
+{
+  "source": "SA-155",
+  "printed": {
+    "Pensionable Pay": "£19,775.01",
+    "First Day of Pensionable Employment": "3 November 1986",
+    "Last Day of Pensionable Employment": "31 March 2000",
+    "Date Estimated to": "4 November 2024",
+    "Additional Membership at Last Day of Pensionable Employment": "0y000d",
+    "Membership transferred from a former Scheme": "0y000d",
+    "Mental Health Officer Doubled Years entitlement": "0y000d",
+    "Non-pensionable employment (unpaid absence)": "0y000d",
+    "Total Membership at Last Day of Pensionable Employment": "11y108d",
+    "Pension": "£9,894.26 a year",
+    "Lump Sum Retiring Allowance": "£32,077.64",
+    "Survivor Pension": "£5,621.74 a year",
+    "Life Assurance Lump Sum": "£33,730.47"
+  },
+  "notPrinted": [
+    "The pension before its reduction",
+    "The member's age, which is redacted with their date of birth",
+    "Which factor tables the estimate read"
+  ]
+}

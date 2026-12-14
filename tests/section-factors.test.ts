@@ -12,8 +12,7 @@
  * of the NHSBSA extract rather than from these transcriptions.
  */
 import {describe, expect, it} from 'vitest';
-import {BenefitNotModelled} from '../src/errors.js';
-import {FACTOR_APPLIES} from '../src/factor-basis.js';
+import {FACTOR_APPLIES, factorProvenance} from '../src/factor-basis.js';
 import type {FactorOutcome} from '../src/factor-basis.js';
 import {isoDate, isoToDate} from '../src/iso-date.js';
 import {factor1995} from '../src/sections/section-1995.js';
@@ -78,11 +77,15 @@ describe('1995 Section', () => {
       {source: 'at-normal-pension-age', factor: 1},
     );
   });
+});
 
-  it('refuses an early drawing from preserved benefits', () => {
-    expect(() => factor1995(born, on('2030-03-31'), early, 'pension'))
-      .toThrow(BenefitNotModelled);
-  });
+describe('the citation every factor carries', () => {
+  it('can\'t be written to: it is the table\'s own, shared by every member',
+    () => {
+      expect(() => {
+        (factorProvenance('erf') as {issued: string}).issued = '1999-01-01';
+      }).toThrow(TypeError);
+    });
 });
 
 describe('each legacy section\'s pension age', () => {
@@ -96,7 +99,7 @@ describe('each legacy section\'s pension age', () => {
   });
 });
 
-describe('the preserved-early refusal\'s boundary', () => {
+describe('a preserved member from the pension age on', () => {
   const left = on('2030-03-31');
 
   it('reads no factor for a preserved member drawing at the pension age',
@@ -139,11 +142,6 @@ describe('2008 Section', () => {
     const late = on('2046-03-31');
     expect(source(factor2008(born, early, early))).toBe('1-402');
     expect(source(factor2008(born, late, late))).toBe('2-416');
-  });
-
-  it('refuses an early drawing from preserved benefits', () => {
-    expect(() => factor2008(born, on('2030-03-31'), on('2040-03-31')))
-      .toThrow(BenefitNotModelled);
   });
 
   it('still reads a late factor for a member who left first', () => {

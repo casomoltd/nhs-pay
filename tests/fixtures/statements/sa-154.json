@@ -1,0 +1,18 @@
+{
+  "source": "SA-154",
+  "printed": {
+    "Date first joined NHS Pension Scheme": "01/06/1990",
+    "Normal Pension Age": "60 years",
+    "Pay": "£24,721.95",
+    "Updated To": "23/12/2001",
+    "Pension": "£8,221.81",
+    "Lump Sum": "£24,665.44",
+    "Adult Dependant Pension": "£4,110.90",
+    "Reckonable Membership": "13 years, 342 days"
+  },
+  "notPrinted": [
+    "The section's name: the 1995 Section is inferred from a Normal Pension Age of 60 and a lump sum of three times the pension",
+    "That the member had left: inferred from how long ago it was updated to",
+    "The date the current values are given at, or which increases they include"
+  ]
+}

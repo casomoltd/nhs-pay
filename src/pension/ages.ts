@@ -35,6 +35,7 @@ import {dayBefore, earliest, npaDate} from '../dates.js';
 import {invariant} from '../errors.js';
 import {isoDate, isoDateOf, isoToDate} from '../iso-date.js';
 import type {IsoDate} from '../iso-date.js';
+import type {Span} from '../span.js';
 
 /**
  * The fixed pension ages the legacy sections' factors are measured from,
@@ -58,6 +59,11 @@ export const LEGACY_PENSION_AGES = {
  *  2006 or 2010 is not modelled; what that costs is in
  *  docs/how-it-works.md#minimum-pension-age. */
 export const MPA_KEPT_AGE = 55;
+
+/** No pension is priced as drawn before this age, from any section. Our
+ *  limit, and not the law's: some members can draw earlier on a protected
+ *  pension age, which DHSC puts "between 50 and 55" (SA-59). */
+const DRAWN_FROM_AGE = 55;
 
 /** The last day a member can have first joined and hold that right
  *  immediately before paye-calc's `protectedPensionAgeCutoff()`: the day
@@ -106,6 +112,16 @@ export function normalPensionAge(dateOfBirth: Date): number {
     if (dateOfBirth >= band.from) npa = band.npa;
   }
   return npa;
+}
+
+/** Refuse a pension drawn before 55: see `DRAWN_FROM_AGE`. Every route that
+ *  knows a date of birth calls it, so all of them refuse in the same
+ *  words. */
+export function refuseDrawnBefore55(dateOfBirth: Date, drawn: Date): void {
+  if (drawn < npaDate(dateOfBirth, DRAWN_FROM_AGE)) {
+    throw new RangeError(
+      `the library doesn't price a pension drawn before ${DRAWN_FROM_AGE}`);
+  }
 }
 
 /** The two dates a member's minimum pension age turns on, besides the day
@@ -168,13 +184,30 @@ export function drawingTest(
   return {minimumAge, mayDraw: on >= npaDate(isoToDate(born), minimumAge)};
 }
 
+/**
+ * Whether a member who may draw on `drawing` is under the age the law sets
+ * for everyone else that day, so it is only their protected pension age that
+ * lets them. From 6 April 2028 that is anyone drawing at 55 or 56.
+ */
+export function drawsOnProtectedAge(
+  history: JoiningHistory, drawing: IsoDate,
+): boolean {
+  const on = isoToDate(drawing);
+  const forEveryoneElse = minimumPensionAgeFor({
+    rightFromAge: MPA_KEPT_AGE, heldBeforeCutoff: false,
+  }, on);
+  return drawingTest(history, drawing).mayDraw
+    && on < npaDate(isoToDate(history.born), forEveryoneElse);
+}
+
 /** The first day of a member's earliest period: the joining the minimum
  *  pension age reads. */
 export function firstJoinedOf(
-  member: {readonly service: readonly {readonly joined: IsoDate}[]},
+  member: {readonly service: readonly {readonly span: Pick<Span, 'from'>}[]},
 ): IsoDate {
   if (member.service.length === 0) {
     throw new RangeError('member: no service declared');
   }
-  return isoDateOf(earliest(...member.service.map((p) => isoToDate(p.joined))));
+  return isoDateOf(
+    earliest(...member.service.map((m) => isoToDate(m.span.from))));
 }

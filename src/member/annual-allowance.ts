@@ -6,11 +6,12 @@
  * contributions are added as paid.
  *
  * An estimate, not a model of the allowance: carry forward, the taper, the
- * charge and Scheme Pays are out of scope. It says only whether a year's
- * input runs over the allowance, reading each tax year from today's to the
- * one the member leaves in, less one opening before the member's statement
- * (`firstYearOver`). Both are in today's money: each year is valued at no
- * future inflation and set against the standard allowance for the tax year
+ * charge and Scheme Pays are out of scope, and what else it leaves out is
+ * listed in https://github.com/casomoltd/nhs-pay/issues/28. It says only
+ * whether a year's input runs over the allowance, reading each tax year from
+ * today's to the one the member stops building in, less one opening before
+ * their statement (`firstYearOver`). Both are in today's money: each year is
+ * valued at no future inflation and set against the standard allowance for the tax year
  * today falls in. That is a stated simplifying assumption, not the law: the
  * allowance is a fixed sum of cash (Finance Act 2004 s.228), so as prices
  * rise its real value falls, and in later years the real limit is lower
@@ -30,12 +31,14 @@ import {
 import type {
   PensionInputPeriod, TaxYear, TaxYearEnd,
 } from '@casomoltd/paye-calc';
-import {BeforeStatement, invariant, STATEMENT_READS} from '../errors.js';
-import {isoDateOf} from '../iso-date.js';
+import {BeforeStatement, STATEMENT_READS} from '../errors.js';
+import {isoToDate} from '../iso-date.js';
 import {TODAYS_MONEY_CPI} from '../pension/prices.js';
-import type {
-  MemberBenefits, RemedyBasis, RetirementChoices,
-} from './types.js';
+import {stateOf} from './benefits.js';
+import type {Built} from './built.js';
+import {basisFor} from './remedy.js';
+import {periodsOf} from './service.js';
+import type {MemberBenefits, RemedyBasis} from './types.js';
 
 export interface AllowanceReading {
   readonly input: number;
@@ -51,22 +54,30 @@ export interface AllowanceYear {
   readonly reading: AllowanceReading;
 }
 
-/** What the years are read from: the member's benefits, which name the
- *  options compared (`elections`), and the years they serve. */
+/** What the years are read from: the member's benefits on each option
+ *  compared, and what else is paid in. */
 export interface AllowanceInput {
-  /** The member's benefits as the caller built them, on the caller's
-   *  reading of the past years. Whatever CPI they were built at, each year
-   *  is read at no future inflation: `pensionInputPeriod` takes its CPI per
-   *  call. */
-  readonly benefits: MemberBenefits;
+  /** One per McCloud option compared, each after the same events and a last
+   *  day, by `leave` or `optOut`: the year they stop in can be the one that
+   *  runs over, and is the last there is to read. Whatever CPI they were built
+   *  at, each year is read at no future inflation: `pensionInputPeriod`
+   *  takes its CPI per call. */
+  readonly benefits: readonly [MemberBenefits, ...MemberBenefits[]];
   /** The first year read is the tax year this falls in, and its standard
    *  allowance is the one every year is read against. */
   readonly today: Date;
-  /** The last day of service. */
-  readonly leaving: Date;
   /** Paid into money purchase pots each year, in today's money: the same
    *  sum every year, with no uplift. */
   readonly contributions: number;
+}
+
+/** What the years read say, and from when they are rough. */
+export interface AllowanceOutlook {
+  /** The first year over the allowance on any option, or null. */
+  readonly firstOver: AllowanceYear | null;
+  /** The earliest rough year across the options, over or not, or null: see
+   *  `MemberBenefits.inputRoughFrom`. */
+  readonly roughFrom: TaxYearEnd | null;
 }
 
 export const ALLOWANCE_STATUS = {
@@ -94,32 +105,51 @@ export function allowanceReading(
   return {input, allowance, status};
 }
 
-/** The first tax year whose input runs over the allowance on any option
- *  compared, or null where none does. The years read are each tax year from
- *  the one `today` falls in to the one the member leaves in, that last one
- *  a leaver's part year closing on the leaving date; the first is skipped
- *  where it opens before the member's statement (`periodRead`). */
-export function firstYearOver(input: AllowanceInput): AllowanceYear | null {
-  const {contributions, benefits: {elections}} = input;
+/**
+ * The first tax year whose input runs over the allowance on any option
+ * compared, or null where none does, and the first year the inputs are
+ * rough. The years read are each tax year from the one `today` falls in to
+ * the one the member stops building in, by leaving or opting out, that last
+ * one a part year; the first is skipped where it opens before the member's
+ * statement (`periodRead`).
+ *
+ * Throws RangeError for a member still building a pension, and for one with
+ * a McCloud choice not made; and `BenefitNotModelled` where
+ * `MemberBenefits.pensionInputPeriod` does, for one without two years'
+ * qualifying service by their last day among others.
+ */
+export function firstYearOver(input: AllowanceInput): AllowanceOutlook {
+  const rough = input.benefits.flatMap((b) => b.inputRoughFrom ?? []);
+  return {
+    firstOver: firstOver(input),
+    roughFrom: [...rough].sort((a, b) => a - b).at(0) ?? null,
+  };
+}
+
+/** The first year over on any option, in the order the options are given. */
+function firstOver(
+  {benefits, today, contributions}: AllowanceInput,
+): AllowanceYear | null {
   // The estimate is in today's money, so every year is read against the
   // allowance of the tax year today falls in, the first year read.
-  const allowance = standardAllowance(taxYearIn(input.today));
-  // With no option to read, every year would come back clear.
-  invariant(elections.length > 0, 'firstYearOver: no option to read');
-  // The leaving year is valued as a leaver's part year, closing on the
-  // leaving date, rather than a whole year in service.
-  const leaving = isoDateOf(input.leaving);
-  const last = taxYearEndFor(input.leaving);
-  const first = taxYearEndFor(input.today);
+  const allowance = standardAnnualAllowance(taxYearIn(today));
+  const options = benefits.map((b) => {
+    const {built, chosen} = stateOf(b);
+    return {
+      benefits: b,
+      basis: basisFor('pensionInputPeriod', built.remedy, chosen),
+      last: taxYearEndFor(lastDayOf(built)),
+    };
+  });
+  const first = taxYearEndFor(today);
+  const last = Math.max(...options.map((option) => option.last));
   for (
     let year = first;
     year <= last;
     year = taxYearEnd(year + 1)
   ) {
-    for (const basis of elections) {
-      const period = periodRead(
-        input.benefits, {year, first}, {leaving, remedy: {kind: basis}},
-      );
+    for (const {benefits: option, basis} of options) {
+      const period = periodRead(option, {year, first});
       if (period === null) continue;
       const reading = allowanceReading(period, contributions, allowance);
       if (reading.status === ALLOWANCE_STATUS.over) {
@@ -138,10 +168,9 @@ export function firstYearOver(input: AllowanceInput): AllowanceYear | null {
 function periodRead(
   benefits: MemberBenefits,
   {year, first}: {readonly year: TaxYearEnd; readonly first: TaxYearEnd},
-  choices: Pick<RetirementChoices, 'leaving' | 'remedy'>,
 ): PensionInputPeriod | null {
   try {
-    return benefits.pensionInputPeriod(year, choices, TODAYS_MONEY_CPI);
+    return benefits.pensionInputPeriod(year, TODAYS_MONEY_CPI);
   } catch (error) {
     const yearOpensBeforeStatement = error instanceof BeforeStatement
       && error.read === STATEMENT_READS.balance && year === first;
@@ -150,11 +179,21 @@ function periodRead(
   }
 }
 
+/** The last day the member builds a pension. */
+function lastDayOf(b: Built): Date {
+  const last = periodsOf(b).at(-1)?.span.to ?? null;
+  if (last === null) {
+    throw new RangeError('firstYearOver: a member still building a pension; '
+      + 'call leave or optOut first');
+  }
+  return isoToDate(last);
+}
+
 /** The standard Annual Allowance for a tax year, from paye-calc's config,
  *  which owns it and throws for a year it holds no rates for. The taper
  *  is out of scope, so the standard figure is the one read. The allowance
  *  is UK-wide (Finance Act 2004 s.228), so the rUK config gives it for a
  *  Scottish member too. */
-function standardAllowance(year: TaxYear): number {
+function standardAnnualAllowance(year: TaxYear): number {
   return getTaxYearConfig(year, TAX_REGIONS.rUK).annualAllowance.standard;
 }

@@ -1,7 +1,8 @@
 /**
  * Calendar-date arithmetic for the pension modules. Package-private:
  * deliberately not exported from the package root — consumers get
- * scenario-level APIs, not date plumbing.
+ * scenario-level APIs, not date plumbing. `PaidMonths` alone is, since a
+ * public `PayPath` takes one.
  *
  * Three distinct period policies live here ON PURPOSE — do not
  * unify them:
@@ -35,6 +36,13 @@ export interface Period {
   readonly days: number;
 }
 
+/** A run of calendar months a member is paid for: `count` of them,
+ *  starting with `from`. */
+export interface PaidMonths {
+  readonly from: IsoMonth;
+  readonly count: number;
+}
+
 /** Months in a year, and in a scheme year. */
 export const MONTHS_PER_YEAR = 12;
 
@@ -59,7 +67,7 @@ const MOST_DAYS_IN_A_MONTH = 31;
  * least 16 days" as complete, and HM Treasury's Pensions Increase
  * tables band a pension's first increase the same way.
  */
-const PART_MONTH_COUNTS_AT_DAYS = 16;
+export const PART_MONTH_COUNTS_AT_DAYS = 16;
 
 /**
  * Calculate the period between two dates in complete years and
@@ -175,7 +183,19 @@ export function dayAfter(date: Date): Date {
 
 /** The day before `date`, as the last day of what ends before it. */
 export function dayBefore(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate() - 1);
+  return daysBefore(date, 1);
+}
+
+/** The day `count` days before `date`. */
+export function daysBefore(date: Date, count: number): Date {
+  return new Date(
+    date.getFullYear(), date.getMonth(), date.getDate() - count);
+}
+
+/** The same day `count` years before `date`, or 28 February for a 29
+ *  February in a year without one. */
+export function yearsBefore(date: Date, count: number): Date {
+  return addMonthsClamped(date, -count * MONTHS_PER_YEAR);
 }
 
 /** Fractional years between two dates, in 365.25-day years —
@@ -204,6 +224,11 @@ export function npaDate(
   );
 }
 
+/** The latest of some dates. */
+export function latest(...dates: readonly Date[]): Date {
+  return new Date(Math.max(...dates.map((date) => date.getTime())));
+}
+
 /** The earliest of some dates. */
 export function earliest(...dates: readonly Date[]): Date {
   return new Date(Math.min(...dates.map((d) => d.getTime())));
@@ -217,7 +242,7 @@ export function daysBetween(from: Date, to: Date): number {
 
 /** `date` plus `n` months, day-of-month clamped to the target
  * month's length (31 Jan + 1mo = 28 Feb). */
-function addMonthsClamped(date: Date, n: number): Date {
+export function addMonthsClamped(date: Date, n: number): Date {
   const lastDay = new Date(
     date.getFullYear(),
     date.getMonth() + n + 1,

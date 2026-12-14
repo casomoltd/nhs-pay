@@ -9,11 +9,6 @@
       "count": 4
     }
   },
-  "src/commutation.ts": {
-    "@typescript-eslint/no-magic-numbers": {
-      "count": 1
-    }
-  },
   "tests/pension-projection.test.ts": {
     "max-lines": {
       "count": 1

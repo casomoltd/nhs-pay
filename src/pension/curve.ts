@@ -1,7 +1,7 @@
 /**
- * The 2015 Section's balance drawn as a curve: one point per scheme
- * year, on both rulers, from where the ledger starts to five years of
- * age past the later of the drawing and the pension age.
+ * The 2015 Section's balance drawn as a curve: one point per scheme year, on
+ * both rulers, from where the ledger starts to five years of age past the
+ * pension age, or past the last thing to happen where that is later.
  *
  * Shared by `projectPension` and `memberBenefits`, which each walk
  * the same ledger and plot it the same way, so it belongs to neither.
@@ -34,21 +34,34 @@ export interface ProjectionPoint {
   phase: MemberPhase;
 }
 
+/** A drawing of a whole pot, and the factor it takes. */
+export interface FactoredDrawing {
+  readonly on: Date;
+  readonly factor: number;
+}
+
 /** What drawing the curve needs of one walk: its ledger, its dates,
  *  and where it starts. */
 interface CurveRun {
   readonly today: Date;
   readonly dateOfBirth: Date;
-  readonly exitDate: Date;
-  readonly retirementDate: Date;
+  /** Null while the member is still building. */
+  readonly exitDate: Date | null;
+  /** The factor is the one still to apply to what `ledger` holds: 1 over
+   *  rows that already have it. Null where the pot is not drawn. */
+  readonly drawn: FactoredDrawing | null;
+  /** The last day the curve has to show: the drawing or, where nothing is
+   *  drawn, the last thing to happen to the pot, or today. The walk in
+   *  `ledger` goes on from the same day (`walkThrough`). */
+  readonly lastEvent: Date;
   readonly npa: number;
   readonly ledger: MemberLedger;
   readonly history: EstimatedHistory | null;
   readonly curveFrom: Date;
 }
 
-/** The years of age the curve draws beyond the later of the drawing and
- *  the pension age. */
+/** The years of age the curve draws beyond the pension age, or the last thing
+ *  to happen where that is later. */
 const CURVE_AGES_BEYOND = 5;
 /** The scheme years a walk reaches beyond that point: one more than the
  *  ages, since a birthday can fall in the scheme year after the one the
@@ -56,18 +69,34 @@ const CURVE_AGES_BEYOND = 5;
 const WALK_YEARS_BEYOND = CURVE_AGES_BEYOND + 1;
 
 /**
- * The last scheme year a walk reaches: six past the later of the
- * drawing and the pension age. The curve draws five years of age
- * beyond that point, and a birthday can fall in the scheme year after
- * the one the age is counted from, so five years of age can span six
- * scheme years.
+ * The last scheme year a walk reaches, so that the curve always has a row
+ * to read: `WALK_YEARS_BEYOND` past the pension age, or past `lastEvent`
+ * where that is later.
  */
 export function walkThrough(
-  drawing: Date, pensionAge: Date,
+  lastEvent: Date, pensionAge: Date,
 ): SchemeYearEnd {
   return schemeYearEnd(Math.max(
-    schemeYearEndFor(drawing), schemeYearEndFor(pensionAge),
+    schemeYearEndFor(lastEvent), schemeYearEndFor(pensionAge),
   ) + WALK_YEARS_BEYOND);
+}
+
+/** The last age drawn: five years past the pension age, or past the last
+ *  thing to happen where that is later. */
+function lastAgeOf({npa, dateOfBirth, lastEvent}: CurveRun): number {
+  return CURVE_AGES_BEYOND
+    + Math.max(npa, yearsBetween(dateOfBirth, lastEvent));
+}
+
+/** The factor on a year's point: the drawing's from the year it falls in,
+ *  and none before it or on the estimated years behind a statement. */
+function factorIn({drawn, history}: CurveRun, year: SchemeYearEnd): number {
+  if (drawn === null || year < schemeYearEndFor(drawn.on)) return 1;
+  return history !== null && year <= history.to ? 1 : drawn.factor;
+}
+
+function yearOf(date: Date | null): SchemeYearEnd | null {
+  return date === null ? null : schemeYearEndFor(date);
 }
 
 /**
@@ -122,15 +151,18 @@ function ageAtYearEnd(dateOfBirth: Date, on: Date): number {
  * so anything earlier would be that figure run BACKWARDS
  * through rates nobody checked. An inverse calculation drawn
  * as history is a claim the tool cannot support.
+ *
+ * From the year a pot is drawn in, each point is what the walk holds
+ * times the drawing's factor: the pension in payment.
  */
 export function buildCurve(
   cash: CurveRun,
   todays: CurveRun,
 ): ProjectionPoint[] {
-  const {today, dateOfBirth, retirementDate, npa} = cash;
-
-  const endAge = CURVE_AGES_BEYOND
-    + Math.max(npa, yearsBetween(dateOfBirth, retirementDate));
+  const {today, dateOfBirth} = cash;
+  const endAge = lastAgeOf(cash);
+  const exitYear = yearOf(cash.exitDate);
+  const drawnYear = yearOf(cash.drawn?.on ?? null);
 
   /** The scheme year an age's birthday falls in. */
   const yearOfAge = (age: number) => schemeYearEndFor(
@@ -189,10 +221,11 @@ export function buildCurve(
     const row = from(cash).years.find(
       (r) => r.schemeYearEnd === year,
     );
+    const factor = factorIn(cash, year);
     points.push({
       age,
-      nominal: from(cash).atDate(on),
-      real: from(todays).atDate(on),
+      nominal: from(cash).atDate(on) * factor,
+      real: from(todays).atDate(on) * factor,
       accrued: on <= today,
       /* Off the row where there is one, and otherwise from the
          SAME rule the row was built by — never a second copy of
@@ -200,11 +233,7 @@ export function buildCurve(
          a point sits at a 31 March close, so a member who left
          in January of that year would read as deferred on the
          very year they were still paying in. */
-      phase: row?.phase ?? phaseAt(
-        year,
-        schemeYearEndFor(cash.exitDate),
-        schemeYearEndFor(cash.retirementDate),
-      ),
+      phase: row?.phase ?? phaseAt(year, exitYear, drawnYear),
     });
   }
   return points;

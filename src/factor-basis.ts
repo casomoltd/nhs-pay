@@ -23,7 +23,9 @@
  */
 import {periodInYearsMonths, npaDate} from './dates.js';
 import type {Period} from './dates.js';
-import {LEGACY_PENSION_AGES} from './pension/ages.js';
+import {isoToDate} from './iso-date.js';
+import type {IsoDate} from './iso-date.js';
+import {LEGACY_PENSION_AGES, refuseDrawnBefore55} from './pension/ages.js';
 import {factorTable} from './gad/factor-set.js';
 import type {FactorPurpose, PurposeOf} from './gad/factor-set.js';
 import {timesMoney} from './pension/money.js';
@@ -43,18 +45,32 @@ import type {
  * absence rather than a table; a late 2015 Section drawing uplifts main
  * and additional pension by two.
  */
-export type FactorBasis =
+export type FactorBasis = LegacyBasis | Basis2015;
+
+/** A legacy section's basis. */
+export type LegacyBasis =
   | {
     readonly against: typeof LEGACY_PENSION_AGES.section1995;
     readonly early: PurposeOf<'early1995Pension' | 'early1995LumpSum'>;
     readonly late: typeof FACTOR_SOURCES.noLateUplift;
+    /** The last day a member could leave on and have no right to draw
+     *  early at any age. The 2008 Section has no such day. */
+    readonly noEarlyRightIfLeftBy: IsoDate;
   }
   | {
     readonly against: typeof LEGACY_PENSION_AGES.section2008;
     readonly early: PurposeOf<'earlyAge65'>;
     readonly late: PurposeOf<'late2008'>;
-  }
-  | Basis2015;
+  };
+
+/** A preserved member and their drawing, as a legacy section's factor is
+ *  read for it. */
+interface LegacyDrawing {
+  readonly dateOfBirth: Date;
+  /** The last day of the service the pension follows. */
+  readonly leaving: Date;
+  readonly drawn: Date;
+}
 
 /** A factor and where it came from, discriminated on `source`. */
 export type FactorOutcome =
@@ -87,6 +103,15 @@ export interface Factored<F extends FactorOutcome | null = FactorOutcome> {
   readonly factor: F;
 }
 
+/** A 2015 Section basis: the member's own pension age, one early table
+ *  for every benefit, and a late table per benefit. */
+type Basis2015 = {
+  readonly against: typeof MEMBERS_NPA;
+  readonly npa: number;
+  readonly early: PurposeOf<'early2015'>;
+  readonly late: PurposeOf<'late2015' | 'late2015AdditionalPension'>;
+};
+
 /** Which benefit a factor applies to, where two benefits measured from
  *  one pension age read different tables: a 1995 Section pension and its
  *  automatic lump sum, and 2015 Section additional pension. */
@@ -104,15 +129,6 @@ export type Applies1995 =
   typeof FACTOR_APPLIES.pension | typeof FACTOR_APPLIES.lumpSum;
 export type Applies2015 =
   typeof FACTOR_APPLIES.pension | typeof FACTOR_APPLIES.additionalPension;
-
-/** A 2015 Section basis: the member's own pension age, one early table
- *  for every benefit, and a late table per benefit. */
-type Basis2015 = {
-  readonly against: typeof MEMBERS_NPA;
-  readonly npa: number;
-  readonly early: PurposeOf<'early2015'>;
-  readonly late: PurposeOf<'late2015' | 'late2015AdditionalPension'>;
-};
 
 /** The 2015 Section's pension age is the member's own, not a fixed one. */
 export const MEMBERS_NPA = 'npa';
@@ -162,30 +178,39 @@ const MAIN_2015_OF_KIND = {
 export {factorTable};
 
 /**
- * Whether a drawing falls before the pension age a basis is measured
- * from: the judgement of early or late that `readFactor` and a section
- * refusing an early drawing both take from here. Only the deprecated
- * `retirementFactor` route judges its own, until it retires
- * (https://github.com/casomoltd/nhs-pay/issues/21).
+ * Read a legacy section's factor for a drawing. A member whose service ended
+ * before it had preserved benefits, and reads the same table as a member
+ * retiring from service; an early drawing the basis rules out is refused.
+ *
+ * GAD's guidance (SA-143) gives both one formula, for "active members before
+ * age 60 or preserved members aged 55 or over at retirement" in the 1995
+ * Section (page 8) and "active or preserved members" in the 2008 (page 10),
+ * on its tables 401, 407 and 402: 1-401, 1-407 and 1-402 here. GAD's hub
+ * lists that guidance as current for its method, and the factors are the
+ * current workbook's (SA-01).
  */
-export function drawnEarly(
-  basis: FactorBasis,
-  dateOfBirth: Date,
-  drawn: Date,
-): boolean {
-  return drawn < pensionAgeDate(basis, dateOfBirth);
+export function readLegacyFactor(
+  basis: LegacyBasis, drawing: LegacyDrawing,
+): FactorOutcome {
+  const {dateOfBirth, leaving, drawn} = drawing;
+  const preserved = leaving < drawn;
+  if (preserved && drawnEarly(basis, dateOfBirth, drawn)) {
+    refusePreservedEarly(basis, drawing);
+  }
+  return readFactor(basis, dateOfBirth, drawn);
 }
 
 /**
  * Read the factor for a drawing. The dates decide the direction, once,
  * and the basis's arm for that direction names the table or declares
- * that none is read.
+ * that none is read. Throws RangeError for a drawing before 55.
  */
 export function readFactor(
   basis: FactorBasis,
   dateOfBirth: Date,
   drawn: Date,
 ): FactorOutcome {
+  refuseDrawnBefore55(dateOfBirth, drawn);
   const at = pensionAgeDate(basis, dateOfBirth);
   const drawnAtPensionAge = drawn.getTime() === at.getTime();
   if (drawnAtPensionAge) {
@@ -248,10 +273,39 @@ export function factorProvenance(kind: FactorTableKind): FactorProvenance {
  * keyed by age and are not read here. A whole period has no part-month
  * to round, so the table is read at exactly that row. Months are 0 to
  * 11; a period past the last printed row raises
- * `RetirementFactorOutOfRange`.
+ * `RetirementFactorOutOfRange`. It isn't given an age, so it can't refuse
+ * a drawing before 55 as `factor2015` does.
  */
 export function erf2015For(period: Omit<Period, 'days'>): number {
   return factorTable(MAIN_2015_OF_KIND.erf).factorFor({...period, days: 0});
+}
+
+/** Refuse a preserved member an early drawing the 1995 Section doesn't give
+ *  them. */
+function refusePreservedEarly(
+  basis: LegacyBasis, {leaving}: LegacyDrawing,
+): void {
+  if (basis.against !== LEGACY_PENSION_AGES.section1995) return;
+  const {against, noEarlyRightIfLeftBy: lastDay} = basis;
+  if (leaving <= isoToDate(lastDay)) {
+    throw new RangeError(`a 1995 Section pension preserved on or before ${
+      lastDay} and drawn before ${
+      against}, which the section gives no right to`);
+  }
+}
+
+/**
+ * Whether a drawing falls before the pension age a basis is measured
+ * from: the one judgement of early or late. Only the deprecated
+ * `retirementFactor` route judges its own, until it retires
+ * (https://github.com/casomoltd/nhs-pay/issues/21).
+ */
+function drawnEarly(
+  basis: FactorBasis,
+  dateOfBirth: Date,
+  drawn: Date,
+): boolean {
+  return drawn < pensionAgeDate(basis, dateOfBirth);
 }
 
 /** The day a basis's pension age falls for a member. */

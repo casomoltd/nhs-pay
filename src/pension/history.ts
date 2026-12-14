@@ -76,11 +76,15 @@
  * 2021 pounds with 2025 pounds and reads low by a tenth.
  */
 
-import {buildLedger, flatPay} from './ledger.js';
+import {isoToDate} from '../iso-date.js';
+import {between} from '../span.js';
+import type {Span} from '../span.js';
+import {flatPay} from './earnings.js';
+import {buildLedger} from './ledger.js';
 import type {MemberLedger} from './ledger.js';
 import type {Prices} from './prices.js';
-import {schemeYearEnd, schemeYearEndDate} from './scheme-year.js';
 import {firstWalkedYear, seedFromJoinDate} from './seed.js';
+import {schemeYearEndDate} from './scheme-year.js';
 import type {SchemeYearEnd} from './scheme-year.js';
 
 /** An illustrative run-up to a stated balance. */
@@ -102,12 +106,13 @@ export interface EstimatedHistory {
   readonly to: SchemeYearEnd;
 }
 
-/** Far enough past the statement that no leaving or drawing date
- *  falls inside the estimated window. */
-const YEARS_BEYOND_THE_WINDOW = 60;
-
 /**
- * Estimate the years from `joinDate` up to a stated balance.
+ * Estimate the years from the first day of `served`, the member's service
+ * in date order, up to a stated balance. A gap in it is paid nothing, as
+ * it is in any walk.
+ *
+ * A member who left before the statement stops building on their last day
+ * and is raised as a leaver after it, as the balance stated was.
  *
  * Null when there is nothing to draw — a member who joined in
  * or after the statement's own scheme year has no run-up, and
@@ -115,36 +120,34 @@ const YEARS_BEYOND_THE_WINDOW = 60;
  * any.
  */
 export function estimateHistory({
-  joinDate,
+  served,
   statedBalance,
   statementSchemeYearEnd,
   prices,
 }: {
-  joinDate: Date;
+  served: readonly [Span, ...Span[]];
   statedBalance: number;
   statementSchemeYearEnd: SchemeYearEnd;
   prices: Prices;
 }): EstimatedHistory | null {
-  const seed = seedFromJoinDate(joinDate);
+  const seed = seedFromJoinDate(isoToDate(served[0].from));
   const first = firstWalkedYear(seed);
   if (first > statementSchemeYearEnd || statedBalance <= 0) {
     return null;
   }
 
-  const beyondTheWindow = schemeYearEndDate(
-    schemeYearEnd(statementSchemeYearEnd + YEARS_BEYOND_THE_WINDOW),
-  );
+  const left = leftBefore(schemeYearEndDate(statementSchemeYearEnd), served);
   const walk = (pay: number) => buildLedger({
     seed,
     payIn: flatPay(pay),
-    // Still in service at the statement, so neither leaving nor
-    // drawing lands inside the window: `through` ends the walk, and
-    // a leaving date there would give the member a leaver adjustment
-    // for a year they carried on working.
-    exitDate: beyondTheWindow,
-    retirementDate: beyondTheWindow,
+    // A leaving on the statement's own day or later is not one inside the
+    // window: `through` ends the walk, and a leaving date there would give
+    // the member a leaver adjustment for a year they served whole.
+    exitDate: left,
+    served: left === null ? stillGoing(served) : served,
+    drawnInFull: null,
+    withdrawals: [],
     prices,
-    drawingFor: () => null,
     through: statementSchemeYearEnd,
   });
 
@@ -163,4 +166,17 @@ export function estimateHistory({
     from: first,
     to: statementSchemeYearEnd,
   };
+}
+
+/** The last day of some service, where it is before `close`; null for a
+ *  member still in service then. */
+function leftBefore(close: Date, served: readonly Span[]): Date | null {
+  const to = served.at(-1)?.to ?? null;
+  return to !== null && isoToDate(to) < close ? isoToDate(to) : null;
+}
+
+/** The same service with no last day. */
+function stillGoing(served: readonly Span[]): Span[] {
+  return served.map((span, i) =>
+    i === served.length - 1 ? between(span.from, null) : span);
 }

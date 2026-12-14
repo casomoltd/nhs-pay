@@ -18,7 +18,8 @@ import {
   schemeYearEndFor, schemeYearStartDate,
 } from './scheme-year.js';
 import type {SchemeYearEnd} from './scheme-year.js';
-import {openingUpliftFor} from './uplift.js';
+import {openingUpliftFor, restoredOnReturn} from './uplift.js';
+import type {LeavingForABreak} from './uplift.js';
 
 /** An initial condition, not an abstraction. */
 export interface LedgerSeed {
@@ -83,6 +84,23 @@ export function seedFromStatement(
 }
 
 /**
+ * Route 1 for a statement taken during a break the member came back from
+ * inside five years: its balance as the scheme restates it on the return
+ * (`restoredOnReturn`). `orders` is the series of published Orders, which
+ * set the rates in the statement whichever series the walk reads.
+ */
+export function seedFromStatementInGap(
+  stated: {readonly accruedPension: number; readonly yearEnd: SchemeYearEnd},
+  left: LeavingForABreak,
+  orders: Prices,
+): LedgerSeed {
+  return seedFromStatement(
+    stated.accruedPension * restoredOnReturn(left, stated.yearEnd, orders),
+    stated.yearEnd,
+  );
+}
+
+/**
  * A member's stated balance, on whatever date it is stated —
  * the day they read it, or the day their statement prints. That
  * is a position mid-scheme-year, and a seed is a year-end
@@ -107,7 +125,6 @@ export function seedFromStatement(
 export function seedFromBalanceAt(
   {balance, asOf}: StatedBalance,
   exitDate: Date,
-  retirementDate: Date,
   prices: Prices,
 ): LedgerSeed {
   const lastYearEnd = schemeYearClosedBy(asOf);
@@ -136,9 +153,7 @@ export function seedFromBalanceAt(
      function's only job, so both sides ask `openingUpliftFor`
      rather than each naming the phase, the year and the CPI
      series for themselves. */
-  const applied = openingUpliftFor(
-    lastYearEnd, exitDate, retirementDate, prices,
-  );
+  const applied = openingUpliftFor(lastYearEnd, exitDate, prices);
   const already = applied.appliedOn <= asOf;
   return seedFromStatedBalance(
     already ? balance / (1 + pointsToDecimal(applied.percent)) : balance,

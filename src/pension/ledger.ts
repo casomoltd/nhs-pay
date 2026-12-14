@@ -1,14 +1,18 @@
 /**
  * The member's pension as a balance-forward periodic ledger.
  *
- *   closing(N) = [closing(N−1) × (1 + uplift(N)) + earned(N)]
- *                × (1 + leaver(N)) × factor(N)
+ *   closing(N) = [closing(N−1) × (1 + uplift(N)) + earned(N)
+ *                − withdrawn(N)] × (1 + leaver(N))
  *
- * One uniform row per scheme year. `leaver` is 0 on every row but
- * the one the member leaves in, and `factor` 1 on every row but the
- * retirement one, so there is no branch in the recurrence — only
- * multipliers that are usually the identity, the same trick as an
- * uplift of zero.
+ * One uniform row per scheme year. `earned` is 0 in a gap in
+ * service, `withdrawn` in a year with no partial retirement, and
+ * `leaver` on every row but the one the member leaves in for good,
+ * so there is no branch in the recurrence — only terms that are
+ * usually the identity, the same trick as an uplift of zero.
+ *
+ * **No early or late factor is in it.** A factor is a drawing's, so
+ * whoever prices the drawing applies it to what the walk holds that
+ * day, and one pot can be priced at any drawing.
  *
  * **The order is load-bearing.** The pot is revalued FIRST and
  * the year's slice added after, so a slice earns no revaluation
@@ -25,66 +29,26 @@ import {
   BeforeStatement, invariant, isBeforeStatement, STATEMENT_READS,
 } from '../errors.js';
 import type {StatementRead} from '../errors.js';
-import {
-  dayAfter, monthAfterLastCounted, monthsBefore, monthsCountingPart,
-  MONTHS_PER_YEAR,
-} from '../dates.js';
-import type {
-  FactorProvenance,
-  FactorTableKind,
-} from '../gad/factor-table.js';
-import {isoMonthOf} from '../iso-date.js';
-import type {PaidMonths, PartYearPay, PayBasis} from '../pay-path.js';
-import type {CpiEntry, Prices} from './prices.js';
+import {isoDateOf} from '../iso-date.js';
+import {gapsIn} from '../span.js';
+import type {Span} from '../span.js';
+import {addedUp, basisOf, earningsByPart} from './earnings.js';
+import type {EarningsBasis, PayIn, YearEarnings} from './earnings.js';
+import {leaverAdjustmentOn} from './leaver.js';
+import type {AppliedLeaverAdjustment} from './leaver.js';
+import type {Prices} from './prices.js';
 import {pointsToDecimal} from './prices.js';
 import type {AppliedUplift, MemberPhase} from './uplift.js';
-import {
-  MEMBER_PHASES, openingUpliftFor, phaseAt, upliftsFor,
-} from './uplift.js';
+import {openingUpliftFor, phaseAt} from './uplift.js';
+import {closesThePot} from './served.js';
 import type {SchemeYearEnd} from './scheme-year.js';
 import type {LedgerSeed} from './seed.js';
 import {
   schemeYearAfter, schemeYearBefore, schemeYearEndDate, schemeYearEndFor,
-  schemeYearStartDate,
 } from './scheme-year.js';
 import {answersFrom, firstWalkedYear} from './seed.js';
-
-/** The retirement event, recorded on the year it falls in. */
-export interface AppliedDrawing {
-  /** The retirement date itself — drawing is date-based, by
-   * years and months from NPA, not annual. */
-  readonly on: Date;
-  readonly factor: number;
-  /** The table the factor was read from, and which issue of it; null
-   * where none was: retiring at NPA is neither early nor late, and
-   * naming a table there would cite an early-retirement reduction to
-   * a member who took none. One field, so a table cannot be named
-   * without the issue it was read from. */
-  readonly table: {
-    readonly kind: FactorTableKind;
-    readonly provenance: FactorProvenance;
-  } | null;
-}
-
-/**
- * The leaver index adjustment (SI 2015/94 Sch 9 para 3): the
- * in-service rate for the leaving year, scaled by the months served
- * in it, applied to the whole accrued balance on the last day.
- */
-export interface AppliedLeaverAdjustment {
-  /** The last day of pensionable service, the day it applies. */
-  readonly on: Date;
-  /** Percentage points on the whole accrued balance: the leaving
-   *  year's in-service rate × months / 12, a share of it rather than
-   *  a year's rate, and never below zero (para 3(2A)). */
-  readonly percent: number;
-  /** Months served in the leaving year, a part month of 16 days or
-   *  more counting as one (para 3(3)). */
-  readonly months: number;
-  /** The CPI row the in-service rate derives from, as an uplift
-   *  carries its own. */
-  readonly from: CpiEntry;
-}
+import {appliedTo, lessShares, withdrawnAtClose} from './withdrawals.js';
+import type {AppliedWithdrawal, Withdrawal} from './withdrawals.js';
 
 /** One scheme year, accounted for the way the scheme accounts
  * for it. Every field is nominal £/yr unless said otherwise. */
@@ -98,7 +62,7 @@ export interface LedgerYear {
    * the PAY scaled by months worked, less the deductions of those
    * months — the 1/54 divisor is never pro-rated. */
   readonly pensionableEarnings: number | null;
-  /** pensionableEarnings × {@link ACCRUAL_RATE}, or 0. */
+  /** pensionableEarnings × `ACCRUAL_RATE`, or 0. */
   readonly earned: number;
   /**
    * Whether this year's earnings are the scheme's own figure or
@@ -129,15 +93,18 @@ export interface LedgerYear {
   /** On the row the member leaves in, the in-service rate for the
    *  months they served in it; null on every other row. */
   readonly leaverAdjustment: AppliedLeaverAdjustment | null;
-  /** (revalued + earned) × (1 + leaver adjustment): the entitlement
-   *  before any retirement factor. */
+  /** What partial retirements took out of the pot in the year, in date
+   *  order; empty in a year with none. */
+  readonly withdrawn: readonly AppliedWithdrawal[];
+  /** The entitlement before any retirement factor, with what was
+   *  withdrawn in the year still in it: (revalued + earned) × (1 + leaver
+   *  adjustment) in a year with no withdrawal. */
   readonly accrued: number;
-  /** The retirement transform, on the one row where it happens. */
-  readonly drawing: AppliedDrawing | null;
-  /** accrued × factor. Before the drawing row an
-   * accrued ENTITLEMENT; after it, a pension IN PAYMENT — the
-   * same money, with `drawing` the dated record of the moment it
-   * changed character. */
+  /** What the next year opens on: `accrued` less what was withdrawn, a
+   * partial retirement on the 1 April after it included. `closingAt` and
+   * `atDate` still hold that part on 31 March. On the rows `projectPension`
+   * reports, from its drawing on, it is the pension in payment, after the
+   * factor. */
   readonly closing: number;
 }
 
@@ -164,10 +131,10 @@ export interface MemberLedger {
    * read before a statement does. */
   closingAt(schemeYearEnd: SchemeYearEnd): number;
   /** The ACCRUED entitlement at `date`, before any retirement
-   * factor. Distinct from `atDate`, which reports the pension
-   * actually in force: on the row carrying the drawing those
-   * two differ by the ERF or LRF, and asking "what had they
-   * built up" must not be answered with the reduced figure. */
+   * factor. The same as `atDate` on a walk, which applies none. On a
+   * ledger `projectPension` reports, the two differ by the ERF or
+   * LRF on the row of its drawing, and asking "what had they built
+   * up" must not be answered with the reduced figure. */
   accruedAt(date: Date): number;
   /** What `accruedAt` gives at `date`, as the scheme has applied it by
    * then: the leaver index adjustment counts from the uplift that opens
@@ -180,25 +147,6 @@ export interface MemberLedger {
    * beside the paper. */
   earningsRows(): readonly LedgerYear[];
 }
-
-/** What a ledger reads of a year's pay: a pay path's, or one flat
- *  figure the caller assumed. */
-type LedgerPay = Omit<PartYearPay, 'basis'> & {
-  readonly basis: PayBasis | typeof LEDGER_BASES.assumed;
-};
-
-/**
- * A year's pensionable pay for a ledger that reads a pay path, given
- * the months of the year the member is paid for: the figures in
- * today's money and what they rest on, or null for an active
- * year this ledger does not accrue in — the years after a remedy
- * window, when the member is still in service and their pot is still
- * revalued at the in-service rate, but their accrual belongs to
- * another ledger.
- */
-export type PayIn = (
-  schemeYearEnd: SchemeYearEnd, paid: PaidMonths,
-) => LedgerPay | null;
 
 export interface LedgerRequest {
   readonly seed: LedgerSeed;
@@ -224,17 +172,37 @@ export interface LedgerRequest {
    */
   readonly payIn: PayIn;
   /**
-   * The last day of pensionable service. The year it falls in earns
-   * pay for the months served to it and takes the leaver index
-   * adjustment for them; the first increase after it is
-   * proportionate to the months since. A 31 March date is a whole
-   * final year — see `rowFor`.
+   * The last day of pensionable service, for good: null while the member
+   * is still building. The year it falls in earns pay for the months
+   * served to it and takes the leaver index adjustment; the first
+   * increase after it is proportionate to the months since. A 31 March
+   * date is a whole final year — see `rowFor`. One before the seed's close
+   * is already in its balance, the leaver index adjustment included, so
+   * the walk earns nothing and raises it as a leaver's from the start.
    */
-  readonly exitDate: Date;
-  readonly retirementDate: Date;
+  readonly exitDate: Date | null;
+  /**
+   * The spells of service the pot builds over, in date order, ending on
+   * `exitDate` or still going where that is null. A gap between two earns
+   * nothing and is revalued at the in-service rate, as service is: SI
+   * 2015/94 Sch 9 para 18(2)(b) adjusts the account "as if the member had
+   * continued as an active member during the break in service but had
+   * received no pensionable earnings". Para 19 starts a new account after
+   * a break of more than five years, which is a walk of its own, so no gap
+   * here may be longer. Service before the walk opens is paid nothing, so
+   * a member who left before it may give those spells or none.
+   */
+  readonly served: readonly Span[];
+  /** The day the whole pot is drawn, or null where it is not. It names
+   *  the phase of the years from it and changes no figure: a deferred
+   *  pension and one in payment rise alike, and the factor is applied to
+   *  what the walk holds that day, never inside it. */
+  readonly drawnInFull: Date | null;
+  /** What partial retirements take, in date order; empty for a member with
+   *  none. One counted to a day before the seed's own close is already out
+   *  of the balance the walk starts from. */
+  readonly withdrawals: readonly Withdrawal[];
   readonly prices: Prices;
-  /** The retirement event, built once for the year it falls in. */
-  readonly drawingFor: () => AppliedDrawing | null;
   /** Last scheme year to walk. */
   readonly through: SchemeYearEnd;
 }
@@ -245,65 +213,31 @@ interface RowContext {
   readonly opening: number;
   readonly opensMembership: boolean;
   readonly req: LedgerRequest;
-  readonly first: SchemeYearEnd;
-  readonly exitYear: SchemeYearEnd;
-  readonly retireYear: SchemeYearEnd;
+  /** Null while the member is still building. */
+  readonly exitYear: SchemeYearEnd | null;
+  /** Null where the pot is not drawn. */
+  readonly drawnYear: SchemeYearEnd | null;
 }
-
-/** A year's pay and what it earns: null pay where nothing accrues. */
-interface YearEarnings {
-  readonly given: ReturnType<PayIn>;
-  readonly pensionableEarnings: number | null;
-  readonly earned: number;
-}
-
-/** The 2015 Section's accrual denominator: a year's pension is its
- *  pensionable pay over 54. */
-const ACCRUAL_DENOMINATOR = 54;
 
 /**
- * 1/54 of pensionable pay, the 2015 CARE accrual rate — NHSBSA
- * 2015 Members' Guide (V13) p.6.
- *
- * Lives beside the recurrence that applies it, so the row's own
- * slice and every figure a consumer reads come from one constant
- * rather than a literal here and a name somewhere else.
+ * Walk a pot year by year from its seed. A year whose sacrifice is larger
+ * than its pay throws RangeError, and one that a partial retirement and then
+ * a sacrifice leave below nothing is returned as it stands: whoever asked for
+ * the withdrawals refuses that, as a member's benefits do.
  */
-export const ACCRUAL_RATE = 1 / ACCRUAL_DENOMINATOR;
-
-/** What a ledger row's earnings rest on beyond a pay path's own bases:
- *  one flat figure the caller assumed, or nothing earned. */
-const LEDGER_BASES = {
-  assumed: 'assumed',
-  none: 'none',
-} as const;
-
-export type EarningsBasis =
-  | (typeof LEDGER_BASES)[keyof typeof LEDGER_BASES]
-  | PayBasis;
-
-/**
- * One figure held flat every year, in today's money: no promotion, no
- * progression, and every row saying its pay was assumed.
- */
-export function flatPay(pay: number): PayIn {
-  return () => ({
-    beforeSacrifice: pay, sacrificed: 0, basis: LEDGER_BASES.assumed,
-  });
-}
-
 export function buildLedger(req: LedgerRequest): MemberLedger {
-  const {seed, exitDate, retirementDate, through} = req;
-  // Refused here, where every walk is built, rather than by each caller:
-  // a leaving before the seed's close is never walked.
-  refuseBeforeStatement(seed, exitDate, STATEMENT_READS.leaving);
-  const exitYear = schemeYearEndFor(exitDate);
-  const retireYear = schemeYearEndFor(retirementDate);
-  const first = firstWalkedYear(seed);
+  const {exitDate, drawnInFull, through} = req;
+  const seed = withdrawnAtClose(req.seed, req.withdrawals);
+  refuseServiceOfAnotherWalk(exitDate, req.served);
+  const exitYear = exitDate === null ? null : schemeYearEndFor(exitDate);
+  const drawnYear = drawnInFull === null
+    ? null
+    : schemeYearEndFor(drawnInFull);
 
   const years: LedgerYear[] = [];
   let opening = seed.opening;
-  for (let year = first; year <= through; year = schemeYearAfter(year)) {
+  for (let year = firstWalkedYear(seed); year <= through;
+    year = schemeYearAfter(year)) {
     const row = rowFor({
       year,
       opening,
@@ -314,110 +248,95 @@ export function buildLedger(req: LedgerRequest): MemberLedger {
          route produced it, which the seed's own doc forbids
          anything downstream from asking. */
       opensMembership: years.length === 0 && seed.accruingFrom !== null,
-      req, first, exitYear, retireYear,
+      req, exitYear, drawnYear,
     });
     years.push(row);
     opening = row.closing;
   }
 
-  return readerOver(Object.freeze(years), seed);
+  return readerOver(Object.freeze(years), req.seed, seed.opening);
 }
 
 /**
- * The pension at the drawing, before and after its factor, read off
- * the row the drawing falls in.
+ * The pension at a drawing in full, before its factor, read off the row
+ * the drawing falls in: what that row closes on, after any part taken
+ * earlier in the year.
  *
  * There is no such row when the drawing falls at or before the seed's
  * own year end — a member handing over a balance and drawing it the
  * same day — and there is still an answer: the balance they handed
- * over, with the factor applied here instead of on a row.
+ * over.
  */
-export function atDrawing(
-  ledger: MemberLedger,
-  drawing: Date,
-  factor: number,
-): {revalued: number; drawn: number} {
+export function atDrawing(ledger: MemberLedger, drawing: Date): number {
   const row = ledger.years.find(
     (r) => r.schemeYearEnd === schemeYearEndFor(drawing),
   );
-  if (row === undefined) {
-    const revalued = ledger.accruedAt(drawing);
-    return {revalued, drawn: revalued * factor};
-  }
-  return {revalued: row.accrued, drawn: row.closing};
+  return row === undefined ? ledger.accruedAt(drawing) : leftIn(row);
 }
 
 /**
- * Months served in a scheme year: all twelve, or from the join to
- * the year's end, or from the year's start (or the join) to the end
- * of the last day of service, a part month of 16 days or more
- * counting as one.
- *
- * One count, read by the year's pay and its leaver adjustment
- * alike. The adjustment's count is the regulation's (Sch 9 para 3).
- * Using it for pay too is the library's reading: the scheme credits
- * 1/54 of the pay actually earned in a part year (para 28(2)(b)),
- * and pay held as a yearly figure is scaled by the months served.
- *
- * The count is placed on the calendar so a salary sacrifice is taken
- * in the months the pay is: they end with the last month counted,
- * the leaving month where 16 days or more of it were served, and for
- * a member still serving at the year's end, March. That a deduction
- * follows the months pay does is the library's assumption; no source
- * read says how payroll treats a part month.
+ * The whole pot as a partial retirement counted to `countedTo` finds it: a
+ * withdrawal of all of it. What was banked by then, "the opening balance
+ * ... and the index adjustment for that opening balance" with the year's
+ * pension to that day (SI 2015/94 Sch 9 para 29(2), SA-136). Throws
+ * `BeforeStatement` for a day before the statement the walk starts from.
  */
-function monthsServedIn(
-  year: SchemeYearEnd, req: LedgerRequest, first: SchemeYearEnd,
-): PaidMonths {
-  const joinedThisYear = year === first ? req.seed.accruingFrom : null;
-  const leftThisYear = year === schemeYearEndFor(req.exitDate);
-  if (leftThisYear) {
-    const from = joinedThisYear ?? schemeYearStartDate(year);
-    invariant(
-      req.exitDate >= from,
-      `left on ${req.exitDate.toDateString()}, before joining on `
-        + from.toDateString(),
-    );
-    const count = monthsCountingPart(from, dayAfter(req.exitDate));
-    return {
-      from: monthsBefore(monthAfterLastCounted(req.exitDate), count), count,
-    };
+export function wholePotOn(
+  req: Omit<LedgerRequest, 'through'>, countedTo: Date,
+): AppliedWithdrawal {
+  const whole: Withdrawal = {countedTo, share: 1};
+  const through = schemeYearEndFor(countedTo);
+  const row = buildLedger({
+    ...req, withdrawals: [...req.withdrawals, whole], through,
+  }).years.at(-1);
+  if (row !== undefined) {
+    const taken = row.withdrawn.at(-1);
+    invariant(taken !== undefined, 'a withdrawal its own year does not hold');
+    return taken;
   }
-  if (joinedThisYear !== null) {
-    const nextYear = schemeYearStartDate(schemeYearAfter(year));
-    const count = monthsCountingPart(joinedThisYear, nextYear);
-    return {from: monthsBefore(nextYear, count), count};
-  }
-  return {
-    from: isoMonthOf(schemeYearStartDate(year)), count: MONTHS_PER_YEAR,
-  };
+  // No row: the day is the seed's own close, and the pot what it states.
+  const held = buildLedger({...req, through}).accruedAt(countedTo);
+  return appliedTo(held, whole, req);
 }
 
-/**
- * Nominal pay for the months served in a year, less the salary
- * sacrifice taken in them. The 1/54 divisor is never pro-rated — only
- * the pay is, and never the sacrifice, which is already the months'
- * own.
- */
-function payFor({
-  year, prices, given, months,
-}: {
-  year: SchemeYearEnd;
-  prices: Prices;
-  given: LedgerPay;
-  months: number;
-}): number {
-  // Today's money in, this year's cash out. One conversion, so
-  // the figure cannot pick up growth on the way. At a zero
-  // assumption it is the identity, which is what makes the
-  // today's-money run credit pay / 54 every year.
-  const asAt = schemeYearEndDate(year);
-  const whole = prices.payAt(given.beforeSacrifice, asAt);
-  const paid = (whole * months) / MONTHS_PER_YEAR;
-  // Priced only where there is one: this runs for every row of every walk.
-  return given.sacrificed === 0
-    ? paid
-    : paid - prices.payAt(given.sacrificed, asAt);
+/** What a row holds once the year's withdrawals are out of it, before any
+ *  retirement factor. Not `closing`, which carries the factor on the rows
+ *  `projectPension` reports. */
+function leftIn(row: LedgerYear): number {
+  return row.accrued - takenIn(row);
+}
+
+/** What partial retirements took in a row's year. */
+function takenIn({withdrawn}: Pick<LedgerYear, 'withdrawn'>): number {
+  return withdrawn.reduce((sum, {amount}) => sum + amount, 0);
+}
+
+/** What a row's close has lost and the pot still held on `date`: a partial
+ *  retirement on 1 April counts to 31 March, so it is in that year's row, and
+ *  the pot is whole until the day itself. */
+function takenAfter({withdrawn}: LedgerYear, date: Date): number {
+  return takenIn({
+    withdrawn: withdrawn.filter(({countedTo}) => countedTo >= date),
+  });
+}
+
+/** Refuse service that is not one pot's, or does not end on the exit date:
+ *  the two state one fact, the last day, and a walk told two answers would
+ *  pay for one and leave on the other. */
+function refuseServiceOfAnotherWalk(
+  exitDate: Date | null, served: readonly Span[],
+): void {
+  const last = served.at(-1);
+  if (last === undefined) return;
+  const exit = exitDate === null ? null : isoDateOf(exitDate);
+  invariant(
+    last.to === exit,
+    `service to ${String(last.to)}, leaving on ${String(exit)}`,
+  );
+  invariant(
+    !gapsIn(served).some(closesThePot),
+    'a gap of more than five years, which starts a pot of its own',
+  );
 }
 
 /** `amount` grown by a rate in percentage points. */
@@ -425,21 +344,23 @@ function grownBy(amount: number, points: number): number {
   return uplift(amount, pointsToDecimal(points));
 }
 
-/** One row: revalue the pot, add the year's slice, then apply
- * the retirement transform if this is the year it falls in. */
+/** One row: revalue the pot, add the year's slice, take out any partial
+ * retirement's share, then the leaver adjustment if this is the year the
+ * member leaves in. */
 function rowFor(ctx: RowContext): LedgerYear {
-  const {year, opening, req} = ctx;
-  const phase = phaseAt(year, ctx.exitYear, ctx.retireYear);
+  const {year, opening} = ctx;
+  const phase = phaseAt(year, ctx.exitYear, ctx.drawnYear);
   const uplift = upliftOpening(ctx);
   const revalued = grownBy(opening, uplift?.percent ?? 0);
 
-  const served = monthsServedIn(year, req, ctx.first);
-  const earnings = earningsIn(ctx, phase, served);
-  const leaverAdjustment = leaverAdjustmentIn(ctx, served.count);
-  const accrued = grownBy(
-    bankedIn({revalued, earned: earnings.earned}),
-    leaverAdjustment?.percent ?? 0);
-  const drawing = year === ctx.retireYear ? req.drawingFor() : null;
+  const withdrawals = ctx.req.withdrawals
+    .filter(({countedTo}) => schemeYearEndFor(countedTo) === year);
+  const parts = earningsByPart(
+    {year, phase}, ctx.req, withdrawals.map(({countedTo}) => countedTo));
+  const earnings = addedUp(parts);
+  const leaverAdjustment = leaverAdjustmentIn(ctx);
+  const {left, withdrawn} = drawnDown(ctx.req, revalued, {withdrawals, parts});
+  const closing = grownBy(left, leaverAdjustment?.percent ?? 0);
 
   return Object.freeze({
     schemeYearEnd: year,
@@ -451,10 +372,36 @@ function rowFor(ctx: RowContext): LedgerYear {
     uplift: frozenOrNull(uplift),
     revalued,
     leaverAdjustment: frozenOrNull(leaverAdjustment),
-    accrued,
-    drawing: frozenOrNull(drawing),
-    closing: accrued * (drawing?.factor ?? 1),
+    withdrawn: Object.freeze(withdrawn),
+    accrued: closing + takenIn({withdrawn}),
+    closing,
   });
+}
+
+/**
+ * A year's balance with each partial retirement's share taken out of it, in
+ * date order. A share is of the pot on its day: the raised opening and the
+ * pay to then, less what an earlier one took. Pay after it is banked whole.
+ * `parts` has what was earned by each, then what was earned after them all.
+ */
+function drawnDown(
+  req: LedgerRequest, revalued: number,
+  {withdrawals, parts}: {
+    readonly withdrawals: readonly Withdrawal[];
+    readonly parts: readonly YearEarnings[];
+  },
+): {left: number; withdrawn: AppliedWithdrawal[]} {
+  const withdrawn: AppliedWithdrawal[] = [];
+  let left = revalued;
+  parts.forEach(({earned}, i) => {
+    left += earned;
+    const withdrawal = withdrawals.at(i);
+    if (withdrawal === undefined) return;
+    const applied = appliedTo(left, withdrawal, req);
+    withdrawn.push(applied);
+    left -= applied.amount;
+  });
+  return {left, withdrawn};
 }
 
 /** The uplift opening a row's year; null on the first row of a walk
@@ -468,19 +415,19 @@ function upliftOpening(
      the series for themselves. */
   return opensMembership
     ? null
-    : openingUpliftFor(
-        schemeYearBefore(year), req.exitDate, req.retirementDate, req.prices,
-      );
+    : openingUpliftFor(schemeYearBefore(year), req.exitDate, req.prices);
 }
 
-/** The leaver index adjustment on the row the member leaves in; null on
- *  every other. */
+/** The leaver index adjustment on the row the member leaves in for good;
+ *  null on every other, the year of a break they came back from among
+ *  them. It applies to the whole accrued balance, the final part-year's
+ *  slice included (Sch 9 paras 5 and 28(2)). */
 function leaverAdjustmentIn(
-  {year, exitYear, req}: RowContext, monthsServed: number,
+  {year, exitYear, req}: RowContext,
 ): AppliedLeaverAdjustment | null {
-  return year === exitYear
-    ? leaverAdjustmentFor(year, req.prices, req.exitDate, monthsServed)
-    : null;
+  return req.exitDate === null || year !== exitYear
+    ? null
+    : leaverAdjustmentOn(req.exitDate, req);
 }
 
 /** A row's part, frozen, so it cannot be rewritten through the row. */
@@ -488,63 +435,11 @@ function frozenOrNull<T extends object>(part: T | null): Readonly<T> | null {
   return part === null ? null : Object.freeze(part);
 }
 
-/** A year's pensionable pay and its slice: pay only while active. */
-function earningsIn(
-  {year, req}: RowContext, phase: MemberPhase, served: PaidMonths,
-): YearEarnings {
-  const given = phase === MEMBER_PHASES.active
-    ? req.payIn(year, served)
-    : null;
-  const pensionableEarnings = given === null
-    ? null
-    : payFor({year, prices: req.prices, given, months: served.count});
-  // The one nonsense the shape still permits. An invariant
-  // rather than three row subtypes: nothing about a row's
-  // BEHAVIOUR differs by phase, so there is nothing to dispatch
-  // and subtypes would override nothing.
-  invariant(
-    phase === MEMBER_PHASES.active || pensionableEarnings === null,
-    `${phase} year ${year} carries pensionable earnings`,
-  );
-  return {
-    given,
-    pensionableEarnings,
-    earned: pensionableEarnings === null
-      ? 0
-      : pensionableEarnings * ACCRUAL_RATE,
-  };
-}
-
-/** What a row's earnings rest on: nothing, where nothing was earned. */
-function basisOf({given, earned}: YearEarnings): EarningsBasis {
-  return earned === 0 || given === null ? LEDGER_BASES.none : given.basis;
-}
-
-/**
- * The leaver index adjustment for the year the member leaves in
- * (Sch 9 para 3): the in-service rate for that year's Order, from the
- * same series every other year's uplift reads, times the months
- * served over 12, and never below zero. It applies to the whole
- * accrued balance, the final part-year's slice included (paras 5
- * and 28(2)).
- */
-function leaverAdjustmentFor(
-  year: SchemeYearEnd, prices: Prices, exitDate: Date, months: number,
-): AppliedLeaverAdjustment {
-  const inService = upliftsFor(MEMBER_PHASES.active, prices.cpiFor)(year);
-  return {
-    on: exitDate,
-    percent: Math.max(0, inService.percent * months / MONTHS_PER_YEAR),
-    months,
-    from: inService.from,
-  };
-}
-
-/** A year's revalued balance with its slice: what the scheme holds until
- * it applies a leaver adjustment, and on every other row the accrued
- * figure itself. */
-function bankedIn({revalued, earned}: Pick<LedgerYear, 'revalued' | 'earned'>): number {
-  return revalued + earned;
+/** A year's revalued balance with its slice, less what was withdrawn: what
+ * the scheme holds until it applies a leaver adjustment, and on every
+ * other row the figure it closes on. */
+function bankedIn(row: LedgerYear): number {
+  return row.revalued + row.earned - takenIn(row);
 }
 
 /**
@@ -577,11 +472,16 @@ function refuseBeforeStatement(
  *
  * Separated from the walk because they are different jobs: one
  * produces the record, the other answers questions of it. Also
- * keeps each honest about its own complexity.
+ * keeps each honest about its own complexity. `projectPension` reads
+ * its own rows, the factor on them, through this too.
+ *
+ * `opened` is what the walk opened on: the seed's balance, less what a
+ * partial retirement the day after it took.
  */
-function readerOver(
+export function readerOver(
   frozen: readonly LedgerYear[],
   seed: LedgerSeed,
+  opened = seed.opening,
 ): MemberLedger {
 
   /** The earliest date this ledger can answer for: the close of
@@ -604,12 +504,19 @@ function readerOver(
   const walkTo = (
     date: Date, settled: (row: LedgerYear) => number,
   ): number => {
-    let value = seed.opening;
+    let value = date > startsAt ? opened : seed.opening;
     for (const row of frozen) {
       if (row.uplift !== null && row.uplift.appliedOn <= date) {
         value = row.revalued;
       }
-      if (settlementOf(row) <= date) value = settled(row);
+      // A withdrawal comes out the day after the one it counts to. The
+      // year's slice isn't in the balance read before the year closes, so
+      // the share is taken off that balance and not as the row's amount.
+      value = lessShares(
+        value, row.withdrawn.filter(({countedTo}) => countedTo < date));
+      if (settlementOf(row) <= date) {
+        value = settled(row) + takenAfter(row, date);
+      }
     }
     return value;
   };
@@ -617,9 +524,8 @@ function readerOver(
   return Object.freeze({
     years: frozen,
     atDate: (date: Date) => walkTo(answerableAt(date), (row) => row.closing),
-    // The row carrying the retirement event, at its pre-factor value.
-    accruedAt: (date: Date) =>
-      walkTo(answerableAt(date), (row) => row.accrued),
+    // Before any factor: the row of `projectPension`'s drawing has one.
+    accruedAt: (date: Date) => walkTo(answerableAt(date), leftIn),
     // The row the member leaves in, before its leaver adjustment: the next
     // row opens on the adjusted balance, so its uplift brings it in.
     appliedAt: (date: Date) =>
@@ -630,14 +536,12 @@ function readerOver(
           seed, schemeYearEndDate(schemeYearEnd), STATEMENT_READS.yearClose);
         return seed.opening;
       }
-      const row = frozen.find(
-        (r) => r.schemeYearEnd === schemeYearEnd,
-      );
+      const row = frozen.find((r) => r.schemeYearEnd === schemeYearEnd);
       invariant(
         row !== undefined,
         `scheme year ${schemeYearEnd} is beyond the walk`,
       );
-      return row.closing;
+      return row.closing + takenAfter(row, schemeYearEndDate(schemeYearEnd));
     },
     earningsRows: () =>
       frozen.filter((row) => row.pensionableEarnings !== null),
