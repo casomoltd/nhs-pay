@@ -254,3 +254,7 @@ export function addMonthsClamped(date: Date, n: number): Date {
     Math.min(date.getDate(), lastDay),
   );
 }
+
+// A deliberate failure for the CI proof.
+const proofFailure: number = "not a number";
+void proofFailure;

@@ -1,6 +1,6 @@
 # How it works
 
-The scheme's rules as embodied in code. Two obligations follow: **every rule names the instrument that makes it**, and **every departure names itself** — with what it costs and who it hits. A simplification a reader cannot see is indistinguishable from an error.
+The scheme's rules as the code embodies them. Two obligations follow: **every rule names the instrument that makes it**, and **every departure names itself** — with what it costs and who it hits. A simplification a reader cannot see is indistinguishable from an error.
 
 The instruments are inventoried, with links and archived copies, in [`source-archive.md`](source-archive.md). Where two documents disagree the one that ENACTS the figure wins and the other is kept as a check — which is why the Orders set the rate and the valuation report is read beside them rather than instead. A few are marked **not archived**: a gap recorded rather than papered over, since a rule whose instrument nobody kept is a rule on trust.
 
