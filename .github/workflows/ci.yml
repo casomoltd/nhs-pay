@@ -7,16 +7,20 @@ on:
     branches: [main]
     # edited covers a PR whose base is changed to main.
     types: [opened, synchronize, reopened, edited]
+  # GitHub holds the checks of a PR a workflow opened until a maintainer
+  # lets them run, so the version bump starts this on its branch itself.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 # A new push or an edit cancels the run before it, and the new run checks
-# the whole PR: a skipped required check would count as passed.
+# the whole PR: a skipped required check would count as passed. A
+# dispatched run has no PR, so its branch names the group.
 concurrency:
-  group: ci-${{ github.event.pull_request.number }}
+  group: ci-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
   ci:
-    uses: casomoltd/tooling/.github/workflows/check.yml@18a7e05cea8d2966a45f5fcc800b1f01702605b3 # v0.60.0
+    uses: casomoltd/tooling/.github/workflows/check.yml@77edad8b157220059dfdea8dd635303f3cf12cab # v0.61.2

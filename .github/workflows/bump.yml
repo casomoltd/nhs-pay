@@ -1,0 +1,27 @@
+# Opens a version bump as one PR into the branch it's run on, main here.
+# Merging it runs publish.yml, which stages the new version on npm for a
+# maintainer to approve
+# (https://github.com/casomoltd/tooling/blob/main/docs/release.md).
+name: Bump version
+
+on:
+  workflow_dispatch:
+    inputs:
+      level:
+        description: Which part of the version to bump
+        type: choice
+        options: [patch, minor]
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  bump:
+    permissions:
+      contents: write # pushes the bump branch
+      pull-requests: write # opens the PR
+      actions: write # starts ci.yml on the bump branch
+    uses: casomoltd/tooling/.github/workflows/bump.yml@77edad8b157220059dfdea8dd635303f3cf12cab # v0.61.2
+    with:
+      level: ${{ inputs.level }}

@@ -1,41 +1,76 @@
-# Near-identical to the other @casomoltd package repos' publish.yml
-# (OIDC trusted publish to npm). Kept per-repo on purpose: npm trusted
-# publishing matches a specific repo + workflow file, so a per-repo file
-# is the simplest reliable setup. A reusable workflow in casomoltd/.github
-# is a possible future consolidation (would require repointing each
-# package's npm Trusted Publisher at it).
+# Releases a version merged into main: stages it on npm and tags the merged
+# commit. npm's trusted publisher names this file and the `release`
+# environment, which takes deployments from main alone, and may only stage a
+# version: a maintainer approves it on npmjs.com with 2FA before it's latest.
+# Near-identical to the other @casomoltd packages' publish.yml, since npm
+# trusts the calling workflow's file name.
 name: Publish to npm
 
 on:
-  # Release = a version tag pushed from a maintainer's machine
-  # (npm version patch -> git push --follow-tags). PR merges to
-  # main do NOT publish — only the tag push does — so external
-  # contributions land via PR without triggering a release, and
-  # the local check-version/check-tags hooks stay the gate.
   push:
-    tags: ['v*']
+    branches: [main]
+  # Lets a maintainer release from main by hand; the environment refuses any
+  # other branch.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Two merges close together would both find the version untagged and stage
+# it twice. Queued, the second finds the first's tag.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  publish:
+  # Most merges carry no bump, so this job, with no environment and no
+  # token beyond reading, decides whether there's anything to release.
+  due:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write # OIDC — trusted publishing, no stored token
-
+    outputs:
+      tag: ${{ steps.due.outputs.tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # every tag
+      - name: Is this version tagged?
+        id: due
+        run: |
+          TAG="v$(jq -er .version package.json)"
+          if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
+            # A tag off this branch's history marks no release of it.
+            if ! git merge-base --is-ancestor "$TAG^{commit}" HEAD; then
+              echo "::error::$TAG marks a commit main doesn't hold: bump the version again."
+              exit 1
+            fi
+            echo "::notice::$TAG is already released, so this push releases nothing."
+          else
+            echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: due
+    if: needs.due.outputs.tag != ''
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write # OIDC: npm trusted publishing, no stored token
+    env:
+      TAG: ${{ needs.due.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
 
-      # No npm pin needed: Node 24 bundles npm 11.x, which is exactly the
-      # range we want — >= 11.5.1 for trusted publishing, and short of
-      # npm 12. Do not move to npm 12 yet: it blocks non-registry fetches
-      # by default (EALLOWREMOTE), which breaks a from-scratch lockfile
-      # regen via transitive remote tarballs. Its 12.0.0 sigstore crash
-      # looks fixed in 12.0.1, but the fetch block is the live blocker.
+      # No npm pin: Node 24 bundles npm 11.x, at or above the 11.5.1 trusted
+      # publishing needs and short of npm 12, which refuses non-registry
+      # fetches by default (EALLOWREMOTE) and so can't regenerate a lockfile.
       - name: Install dependencies
         run: npm ci
 
@@ -45,5 +80,41 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Publish
-        run: npm publish
+      # Before staging, since a staged version can't be staged again on a
+      # rerun: a tag made since the due job means another run released it.
+      - name: Check the release can be tagged
+        run: |
+          git fetch --tags origin
+          if git rev-parse --verify --quiet "refs/tags/$TAG" >/dev/null; then
+            echo "::error::$TAG was tagged by another run, so it's released."
+            exit 1
+          fi
+
+      # npm stage needs no pin either: Node 24's bundled npm stages a
+      # version, as a rehearsal release showed.
+      - name: Stage the version on npm
+        run: npm stage publish
+
+  # A job of its own, so if it fails "Re-run failed jobs" makes the tag
+  # without staging the version again, which npm would refuse.
+  tag:
+    needs: [due, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # pushes the version tag
+    env:
+      TAG: ${{ needs.due.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Tag the release
+        run: |
+          # A rerun after a push that landed finds the tag made.
+          MADE="$(git ls-remote --tags origin "refs/tags/$TAG^{}" | cut -f1)"
+          if [ "$MADE" = "$GITHUB_SHA" ]; then
+            echo "::notice::$TAG is already made."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$TAG" -m "$TAG" "$GITHUB_SHA"
+          git push origin "refs/tags/$TAG"
