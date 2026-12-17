@@ -1,0 +1,3 @@
+# main's ruleset asks for this owner's approval on a pull request. A workflow
+# can approve one too, but it can't be a code owner.
+* @dkmohamad
