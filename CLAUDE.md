@@ -139,7 +139,7 @@ The projection oracle is a real Annual Benefit Statement (redacted) and a ten-ye
 
 Regression test CSVs live in `tests/fixtures/`.
 
-`tests/fixtures/statements/` holds documents the scheme printed for real members, transcribed from a redacted copy that is already in the archive, each naming its `SA-` id. `check:personal-data` reads this folder and no other under `tests/`. A person still checks each one for a name, a membership number and a date of birth before it goes in.
+`tests/fixtures/statements/` holds documents the scheme printed for real members, transcribed from a redacted copy that is already in the archive, each naming its `SA-` id. The leak scan's personal-data rules read this folder and no other under `tests/` (`.gitleaks.toml`). A person still checks each one for a name, a membership number and a date of birth before it goes in.
 
 The model's oracles are not CSVs: a real, redacted Annual Benefit Statement for the 2015 Section's ledger, and an invented member worked independently for member benefits. What each is and why it can be trusted is in [`docs/how-it-works.md`](docs/how-it-works.md#checking-it).
 

@@ -1,5 +1,6 @@
-# The check main's ruleset requires, as "ci / check": the whole
-# `npm run check`, and one commit per PR, from tooling's reusable workflow.
+# The check main's ruleset requires, as "ci / check": the leak scan, the
+# whole `npm run check`, and one commit per PR, from tooling's reusable
+# workflow.
 name: CI
 
 on:
@@ -23,4 +24,6 @@ concurrency:
 
 jobs:
   ci:
-    uses: casomoltd/tooling/.github/workflows/check.yml@cf29db6450ef66fd04391fdf0b847006b60d72e3 # v0.62.0
+    uses: casomoltd/tooling/.github/workflows/check.yml@2d498c0d76273221383bedbedf351d0fbb9597b0 # v0.64.0
+    # The leak scan's private rules are the org's secrets.
+    secrets: inherit
