@@ -23,4 +23,4 @@ concurrency:
 
 jobs:
   ci:
-    uses: casomoltd/tooling/.github/workflows/check.yml@77edad8b157220059dfdea8dd635303f3cf12cab # v0.61.2
+    uses: casomoltd/tooling/.github/workflows/check.yml@cf29db6450ef66fd04391fdf0b847006b60d72e3 # v0.62.0
