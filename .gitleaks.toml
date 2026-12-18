@@ -1,0 +1,15 @@
+# The leak scan's config for this repo: tooling's shared rules, and this
+# repo's own allowances. CI adds the rest (tooling's docs/quality-gates.md).
+
+[extend]
+path = "node_modules/@casomoltd/tooling/gitleaks/base.toml"
+
+# Test members are invented, and a pension library's members need a date of
+# birth: every one under tests/ is a constructed case. The statements in
+# tests/fixtures/statements/ were printed for real members, so they're scanned
+# like any other file: the paths match a file directly in tests/ or
+# tests/fixtures/ and nothing deeper.
+[[allowlists]]
+description = "invented test members"
+targetRules = ["email-address", "ni-number", "uk-mobile", "date-iso", "date-uk", "date-long", "date-js"]
+paths = ['''^tests/[^/]+$''', '''^tests/fixtures/[^/]+$''']
